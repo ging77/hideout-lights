@@ -761,7 +761,7 @@ const server = http.createServer(async (req, res) => {
   fs.readFile(file, (err, data) => {
     if (err) return json({ error: 'not found' }, 404);
     const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' }[path.extname(file)] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': type }); res.end(data);
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(data);   // phones always check for a newer page
   });
 });
 // Restart automatically when server.js or the page is updated (start.sh starts it again).
