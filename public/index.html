@@ -1759,13 +1759,14 @@ async function init() {
   await loadMyScenes(); buildLights(); renderScenes(); updateStatus();
   if (LIVE) setInterval(poll, 300);
 }
-let polling = false, holdUntil = 0;
+let polling = false, holdUntil = 0, PAGE_VERSION = null;
 async function poll() {
   if (polling) return; polling = true;
   try {
     const r = await api('/api/state');
     if (r.status === 401) { polling = !askPin(true); return; }
     const s = await r.json();
+    if (s.version) { if (!PAGE_VERSION) PAGE_VERSION = s.version; else if (s.version !== PAGE_VERSION) { location.reload(); return; } }   // the Mac updated itself: load the new page
     currentScene = s.scene; scenes = s.scenes;
     const ids = devices.map(d=>d.id).join();
     if (Date.now() > holdUntil) devices = s.devices;

@@ -667,7 +667,7 @@ const server = http.createServer(async (req, res) => {
       arp: [...lastArp].map(([mac, ip]) => ({ mac, ip })).sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true })),
     });
   }
-  if (url.pathname === '/api/state') return json({ music: musicInfo(), looks: presets.map(p => ({ id: p.id, name: p.name, swatches: presetSwatches(p), count: p.lights.length })), devices: [...devices.values()].map(d => ({ ...forPage(d), status: statusOf(d), shown: shownColor(d) })), missing: missingLights(), scenes: [...Object.entries(SCENES).map(([id, s]) => ({ id, label: s.label })), ...MYSCENES.map(m => ({ id: 'my:' + m.id, label: m.name, mine: true }))], scene: currentScene });
+  if (url.pathname === '/api/state') return json({ version: VERSION, music: musicInfo(), looks: presets.map(p => ({ id: p.id, name: p.name, swatches: presetSwatches(p), count: p.lights.length })), devices: [...devices.values()].map(d => ({ ...forPage(d), status: statusOf(d), shown: shownColor(d) })), missing: missingLights(), scenes: [...Object.entries(SCENES).map(([id, s]) => ({ id, label: s.label })), ...MYSCENES.map(m => ({ id: 'my:' + m.id, label: m.name, mine: true }))], scene: currentScene });
   if (url.pathname === '/api/music' && req.method === 'POST') {
     const b = await body();
     if (typeof b.style === 'string') music.style = b.style.slice(0, 30);
