@@ -381,7 +381,9 @@ function groupOf(o) {                       // a flood head on its own, or every
   return o.head != null && groupKit ? (layout[o.id].heads || []).filter(Boolean) : [o.L];
 }
 function nudge(o, fwd, side, up, turn) {    // move the light (or its kit) relative to the camera view; turn in degrees
-  const Ls = groupOf(o), f = new THREE.Vector3(); camera.getWorldDirection(f); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+  const Ls = groupOf(o), f = new THREE.Vector3();
+  if (Ls.length > 1 && o.L.pos && !o.L.unplaced) { const idx = Ls.indexOf(o.L);       // floods of the kit still waiting by the gate: line them up beside this one first
+    Ls.forEach((x, i) => { if (x !== o.L && (x.unplaced || !x.pos)) { x.pos = [o.L.pos[0] + (i - idx) * .6, o.L.pos[1], o.L.pos[2]]; x.aim = [x.pos[0], 0, x.pos[2] + 3]; delete x.unplaced; } }); } camera.getWorldDirection(f); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
   const r = new THREE.Vector3(-f.z, 0, f.x), dx = f.x * fwd + r.x * side, dz = f.z * fwd + r.z * side;
   const pts = Ls.flatMap(L => L.pos ? [L.pos] : L.path || []), cx = pts.reduce((a, p) => a + p[0], 0) / (pts.length || 1), cz = pts.reduce((a, p) => a + p[2], 0) / (pts.length || 1);
   const rot = (p, ox, oz) => { if (!turn) return p; const a = turn * Math.PI / 180, x = p[0] - ox, z = p[2] - oz; return [ox + x * Math.cos(a) - z * Math.sin(a), p[1], oz + x * Math.sin(a) + z * Math.cos(a)]; };
@@ -517,8 +519,10 @@ renderer.domElement.addEventListener('pointerup', e => {
     if (tool === 'move') { const h = L.pos ? L.pos[1] - levelHeight(L.pos[0], L.pos[2]) : .35;
       const np = onGround ? [p.x, ground + Math.max(.1, h), p.z] : [mount.x, mount.y, mount.z];
       const dx = np[0] - (L.pos?.[0] ?? np[0]), dz = np[2] - (L.pos?.[2] ?? np[2]);
-      const others = groupOf(o).filter(x => x !== L && x.pos && !L.unplaced);           // the rest of the kit follows
-      others.forEach(x => { x.pos = [x.pos[0] + dx, x.pos[1], x.pos[2] + dz]; if (x.aim) x.aim = [x.aim[0] + dx, x.aim[1], x.aim[2] + dz]; });
+      const kit = groupOf(o), idx = kit.indexOf(L);                                       // the rest of the kit follows
+      kit.forEach((x, i) => { if (x === L) return;
+        if (x.unplaced || L.unplaced || !x.pos) { x.pos = [np[0] + (i - idx) * .6, np[1], np[2]]; x.aim = [x.pos[0], 0, x.pos[2] + 3]; delete x.unplaced; }   // floods still waiting line up beside it
+        else { x.pos = [x.pos[0] + dx, x.pos[1], x.pos[2] + dz]; if (x.aim) x.aim = [x.aim[0] + dx, x.aim[1], x.aim[2] + dz]; } });
       L.pos = np; L.aim = L.aim ? [L.aim[0]+dx, L.aim[1], L.aim[2]+dz] : [np[0], 0, np[2]+3];
       delete L.unplaced; tool = o.k !== 'ceiling' ? 'aim' : null; toast(onGround ? 'Placed on the ground' : 'Fixed to the surface you tapped'); }
     else if (tool === 'aim') { L.aim = [p.x, p.y, p.z]; tool = null; }
