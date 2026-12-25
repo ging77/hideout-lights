@@ -51,6 +51,17 @@ let buildLights = function () {
 }
 function segCount(d) { return d.segments || d.state?.segments?.length || DEFAULT_SEGS[specOf(d.sku).kind] || 1; }
 
+// where light lands: a soft additive pool on the ground or a wall (cheap: no real-time lighting)
+const POOLTEX = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64,64,0,64,64,64);
+  g.addColorStop(0,'rgba(255,255,255,1)'); g.addColorStop(.35,'rgba(255,255,255,.55)'); g.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0,0,128,128); return new THREE.CanvasTexture(c); })();
+const POOLGEO = new THREE.PlaneGeometry(2, 2);
+function pool(at, rx, rz, faceTo) {           // at: plan point; rx/rz: radii in metres; faceTo: for a wall, the point it faces
+  const m = new THREE.Mesh(POOLGEO, new THREE.MeshBasicMaterial({ map:POOLTEX, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, color:0x000000, polygonOffset:true, polygonOffsetFactor:-4 }));
+  m.position.copy(at); m.renderOrder = 2;
+  if (faceTo) { m.lookAt(faceTo); m.translateZ(.05); m.scale.set(rx, rx, 1); }
+  else { m.rotation.x = -Math.PI/2; m.position.y = levelHeight(at.x, at.z) + .05; m.scale.set(rx, rz, 1); }
+  return m;
+}
 function addUnit(d, head, L) {
   const sp = specOf(d.sku), k = sp.kind, group = new THREE.Group();
   const o = { id:d.id, head, k, L, group, els:[] };      // els: [{seg, cur:Color, curB, set(col, b, lit)}]
@@ -69,7 +80,8 @@ function addUnit(d, head, L) {
         const b = new THREE.Mesh(new THREE.SphereGeometry(.06,10,8), basic()); b.scale.y = 1.4; b.position.copy(p).y -= .1; group.add(b);
         const gl = glow(.85); gl.position.copy(b.position); group.add(gl); b.userData.paint = { id:d.id, seg:Math.floor(j*nseg/n) }; paintTargets.push(b);
         el(Math.floor(j*nseg/n), (c,bb,lit) => { b.material.color.copy(lit); gl.material.color.copy(c); gl.material.opacity = Math.min(1, bb); }); }
-      o.light = new THREE.PointLight(0xffffff, 0, 10, 2); o.light.position.copy(curve.getPoint(.5)).y -= .3; group.add(o.light); o.lightEl = o.els[Math.floor(n/2)];
+      o.light = new THREE.PointLight(0xffffff, 0, 10, 2); o.light.position.copy(curve.getPoint(.5)).y -= .3; o.lightEl = o.els[Math.floor(n/2)];
+      o.pools = [0, .25, .5, .75, 1].map(t => { const q = pool(curve.getPoint(t), 2.2, 2.2); group.add(q); return q; }); o.poolK = .35;
     } else {
       const TS = Math.min(600, Math.max(24, pts.length*20)), RS = 6;
       const tube = new THREE.TubeGeometry(curve, TS, .035, RS, false);
@@ -82,7 +94,8 @@ function addUnit(d, head, L) {
         const a = tube.attributes.color; for (let i = 0; i <= TS; i++) if (Math.min(nseg-1, Math.floor(i/(TS+1)*nseg)) === s) for (let r = 0; r <= RS; r++) a.setXYZ(i*(RS+1)+r, lit.r, lit.g, lit.b);
         a.needsUpdate = true;
         glows.forEach((gl,gi) => { if (Math.min(nseg-1, Math.floor(gi/NG*nseg)) === s) { gl.material.color.copy(c); gl.material.opacity = Math.min(1, bb); } }); });
-      o.light = new THREE.PointLight(0xffffff, 0, 9, 2); o.light.position.copy(curve.getPoint(.5)); group.add(o.light); o.lightEl = o.els[Math.floor(nseg/2)];
+      o.light = new THREE.PointLight(0xffffff, 0, 9, 2); o.light.position.copy(curve.getPoint(.5)); o.lightEl = o.els[Math.floor(nseg/2)];
+      o.pools = [0, .5, 1].map(t => { const q = pool(curve.getPoint(t), 1.8, 1.8); group.add(q); return q; }); o.poolK = .3;
     }
     o.anchor = curve.getPoint(.5);
   } else {
@@ -95,7 +108,8 @@ function addUnit(d, head, L) {
         el(Math.floor(s*nseg/RN), (c,bb,lit) => ring.material.color.copy(lit)); }
       const halo = glow(3.6, true); halo.position.copy(p); group.add(halo);
       o.main = el(-1, (c,bb,lit) => { centre.material.color.copy(lit); halo.material.color.copy(c); halo.material.opacity = Math.min(1, bb*1.1); });
-      o.light = new THREE.PointLight(0xffffff, 0, 11, 2); o.light.position.copy(p).y -= .2; group.add(o.light); o.lightEl = o.main;
+      o.light = new THREE.PointLight(0xffffff, 0, 11, 2); o.light.position.copy(p).y -= .2; o.lightEl = o.main;
+      o.pools = [pool(p, 3.2, 3.2)]; group.add(o.pools[0]); o.poolK = .6;
     } else {                    // flood head or projector: housing + beam
       const aim = new THREE.Vector3(...L.aim), len = Math.max(1, p.distanceTo(aim));
       const ang = k === 'projector' ? .5 : .62;
@@ -106,7 +120,16 @@ function addUnit(d, head, L) {
       stake.position.set(p.x, (p.y + levelHeight(p.x,p.z))/2, p.z); if (p.y - levelHeight(p.x,p.z) < .8) group.add(stake);   // ground stake only for lights near the ground
       const lens = new THREE.Mesh(new THREE.CircleGeometry(k==='projector'?.05:.085, 20), basic()); lens.position.z = k==='projector'?.151:.061; housing.add(lens);
       const halo = glow(k==='projector' ? 1.6 : 2.4, true); halo.position.copy(p); group.add(halo);
-      o.light = new THREE.SpotLight(0xffffff, 0, 30, ang, .6, 1.8); o.light.position.copy(p); o.light.target.position.copy(aim); group.add(o.light, o.light.target);
+      o.light = new THREE.SpotLight(0xffffff, 0, 30, ang, .6, 1.8); o.light.position.copy(p); o.light.target.position.copy(aim);
+      { const R = Math.min(7, Math.max(.8, Math.tan(ang) * len)), onWall = aim.y - levelHeight(aim.x, aim.z) > .4;
+        const flat = new THREE.Vector3(aim.x - p.x, 0, aim.z - p.z), slope = Math.max(.25, (p.y - aim.y) / len);
+        const q = onWall ? pool(aim, R, R, p) : pool(aim, R, Math.min(9, R / slope), null);
+        if (!onWall && flat.lengthSq() > .01) q.rotation.z = Math.atan2(-flat.x, -flat.z);   // stretch the pool along the beam
+        group.add(q); o.pools = [q]; o.poolK = k === 'projector' ? .55 : .8; o.aimPt = aim;
+        const ah = new THREE.Mesh(new THREE.RingGeometry(.32, .48, 28), new THREE.MeshBasicMaterial({ color:'#ff7a2f', side:THREE.DoubleSide, transparent:true, depthTest:false }));
+        const ap = new THREE.Mesh(new THREE.CircleGeometry(.9, 12), new THREE.MeshBasicMaterial({ visible:false, side:THREE.DoubleSide }));
+        [ah, ap].forEach(x => { x.position.copy(aim); if (onWall) { x.lookAt(p); x.translateZ(.08); } else { x.rotation.x = -Math.PI/2; x.position.y = levelHeight(aim.x, aim.z) + .07; } group.add(x); });
+        ah.renderOrder = 5; ah.visible = false; o.aimH = ah; o.aimPick = ap; ap.userData.aimOf = ukey(d.id, head); }
       // visible beam: faint haze that fades out within a few metres of the light, and fades where you look along it
       const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.tan(ang)*len, len, 28, 6, true), new THREE.ShaderMaterial({ transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide,
         uniforms:{ color:{ value:new THREE.Color(0,0,0) }, opacity:{ value:0 }, len:{ value:len } },
@@ -149,6 +172,11 @@ function addUnit(d, head, L) {
   o.ring = new THREE.Mesh(new THREE.RingGeometry(.5,.64,32), new THREE.MeshBasicMaterial({ color:'#ff7a2f', side:THREE.DoubleSide, transparent:true, opacity:.9 }));
   o.ring.rotation.x = -Math.PI/2; o.ring.position.set(o.anchor.x, levelHeight(o.anchor.x,o.anchor.z)+.04, o.anchor.z); o.ring.visible = false; group.add(o.ring);
   if (L.unplaced) { const q = new THREE.Mesh(new THREE.ConeGeometry(.16,.36,4), new THREE.MeshBasicMaterial({ color:'#ff7a2f' })); q.rotation.x = Math.PI; q.position.copy(o.anchor).y += 1; group.add(q); o.mark = q; }
+  if (head == null || head === 0) { const name = head === 0 ? d.name : unitName(d, head), cv = document.createElement('canvas'), x = cv.getContext('2d'); x.font = '600 34px -apple-system, system-ui, sans-serif';
+    const w = Math.ceil(x.measureText(name).width) + 28; cv.width = w; cv.height = 52; x.font = '600 34px -apple-system, system-ui, sans-serif';
+    x.fillStyle = 'rgba(10,12,18,.82)'; x.beginPath(); x.roundRect ? x.roundRect(0, 0, w, 52, 14) : x.rect(0, 0, w, 52); x.fill(); x.fillStyle = L.unplaced ? '#ff9a5c' : '#fff'; x.fillText(name, 14, 37);
+    const lab = new THREE.Sprite(new THREE.SpriteMaterial({ map:new THREE.CanvasTexture(cv), depthTest:false, transparent:true })); lab.renderOrder = 6;
+    lab.scale.set(w / 52 * .55, .55, 1); lab.position.copy(o.anchor).y += 1.1; lab.visible = false; group.add(lab); o.label = lab; }
   LG.add(group); units.set(ukey(d.id, head), o);
 }
 
@@ -220,8 +248,10 @@ let tick = function () {
       e.cur.lerp(tmpC, ease); e.curB += (b - e.curB) * ease;
       const lit = e.cur.clone().multiplyScalar(Math.min(1, .25 + e.curB)); e.set(e.cur, e.curB, lit); });
     // lights not placed yet only show as small markers by the gate: they don't light the garden
-    if (o.light && o.lightEl) { o.light.color.copy(o.lightEl.cur); o.light.intensity = o.L.unplaced ? 0 : o.lightEl.curB * o.lumen; }
+    if (o.pools && o.lightEl) { const v = o.L.unplaced ? 0 : Math.min(1, o.lightEl.curB) * o.poolK; o.pools.forEach(q => { q.visible = v > .01; q.material.color.copy(o.lightEl.cur).multiplyScalar(v); }); }
     if (o.beam) o.beam.visible = !o.L.unplaced; if (o.disc) o.disc.visible = !o.L.unplaced;
+    if (o.label) { o.label.visible = placing; if (placing) { const s2 = Math.max(.5, camera.position.distanceTo(LG.localToWorld(o.anchor.clone())) / 22); o.label.scale.set(o.label.material.map.image.width / 52 * .55 * s2, .55 * s2, 1); } }
+    if (o.aimH) { const on = placing && !o.L.unplaced && sel && sel.id === o.id && (sel.head === o.head || (groupKit && o.head != null)); o.aimH.visible = on; o.aimPick.visible = on; }
     if (o.anim) o.anim(tAll);
     if (o.mark) o.mark.position.y = o.anchor.y + 1 + Math.sin(tAll*3)*.12;
     if (o.ring.visible) o.ring.material.opacity = .6 + .35*Math.sin(tAll*4);
@@ -233,7 +263,10 @@ setInterval(() => { if (placing) return;          // keep each button's colour d
   if ($('#lmenu').hidden) return;
   document.querySelectorAll('#lmenu [data-sel]').forEach(btn => { const o = units.get(ukey(btn.dataset.sel, btn.dataset.head === '' ? null : +btn.dataset.head)), dot = btn.querySelector('.dot');
     if (o && dot && o.lightEl) dot.style.background = o.lightEl.curB > .03 ? '#' + o.lightEl.cur.getHexString() : '#3a3f48'; }); }, 400);
-globalThis.HGFRAME = () => { tick(); renderer.setRenderTarget(null); renderer.render(scene, camera); };
+let lastDraw = 0;
+globalThis.HGFRAME = () => {          // at most ~30 frames a second: plenty for lights, much lighter for older Macs
+  const now = performance.now(); if (now - lastDraw < 32) return; lastDraw = now;
+  tick(); renderer.setRenderTarget(null); renderer.render(scene, camera); };
 
 // ======================= UI =======================
 let allOpen = false, mini = false, showCans = false, mySheet = false, myEffect = 'still', cpart = 'both';
@@ -268,6 +301,10 @@ function renderSheet() {
       ${posPaste ? `<textarea id="posText" class="txt" rows="3" placeholder="Paste the positions here"></textarea><div class="tools"><button class="btn sm2 on" id="posApply">Place them</button><button class="btn sm2" id="posCancel">Cancel</button></div>`
         : `<div class="tools"><span class="meta">Light positions:</span><button class="btn sm2" id="posCopy">Copy</button><button class="btn sm2" id="posPaste">Paste</button></div>`}
       ${LIVE ? `<div class="tools"><span class="meta">${MACINFO ? `${esc(MACINFO.mac)} · version ${esc(MACINFO.version)}${MACINFO.update?.auto ? ` · ${MACINFO.update.error ? 'auto-update: ' + esc(MACINFO.update.error) : 'updates itself'}` : ''}` : 'The Mac'}</span><button class="btn sm2" id="macCheck">Check for update</button><label class="btn sm2" id="updLabel">Update from file…<input type="file" id="updFile" accept=".zip,application/zip" hidden></label><button class="btn sm2" id="macRestart">Restart</button></div>` : ''}`;
+    if (LIVE) sh.insertAdjacentHTML('beforeend', REMOTE == null ? '' : REMOTE.setup
+      ? `<div class="meta" style="margin-top:8px">Paste the tunnel token from Cloudflare (Zero Trust → Networks → Tunnels → your tunnel). The whole install command is fine too.</div><textarea id="tunTok" class="txt" rows="2" placeholder="Tunnel token"></textarea><div class="tools"><button class="btn sm2 on" id="tunSave">Save</button><button class="btn sm2" id="tunCancel">Cancel</button></div>`
+      : `<div class="tools"><span class="meta">Away from Hideout: ${REMOTE.configured ? ({ on:'connected ✓', starting:'connecting…', restarting:'reconnecting…', downloading:'setting up…', error:'problem: ' + esc(REMOTE.note), off:'off' }[REMOTE.state] || esc(REMOTE.state)) : 'not set up'}</span>${REMOTE.configured ? `<button class="btn sm2" id="tunOff">Turn off</button>` : `<button class="btn sm2" id="tunSet">Set up…</button>`}</div>`);
+    if (LIVE && (REMOTE == null || !REMOTE.setup)) api('/api/remote').then(r => r.json()).then(j => { const was = JSON.stringify(REMOTE); REMOTE = Object.assign(j, { setup:false }); if (was !== JSON.stringify(REMOTE) && allOpen && !sel) renderSheet(); }).catch(() => {});
     if (LIVE && !MACINFO) api('/api/info').then(r => r.json()).then(i => { MACINFO = i; if (allOpen && !sel) renderSheet(); }).catch(() => {});
     renderScenes(true); return; }
   if (!d || !o) { sh.hidden = true; return; }
@@ -313,7 +350,7 @@ function renderSheet() {
     `<div class="tabs">${TABS.map(([k,n]) => `<button class="${tab===k?'on':''}" data-tab="${k}">${n}</button>`).join('')}</div>` + body +
 ''; 
 }
-let posPaste = false, MACINFO = null, briDrag = 0;
+let posPaste = false, MACINFO = null, REMOTE = null, briDrag = 0;
 function briTarget() { const o = selUnit(); return o ? { id:o.id, name:unitName(dev(o.id), null) } : { id:'all', name:'All lights' }; }
 function syncBri() {                    // the brightness bar on the main screen: the selected light, or all lights
   if (Date.now() - briDrag < 1500) return; const t = briTarget(), el = $('#briMain'); if (!el) return;
@@ -402,10 +439,11 @@ function nudge(o, fwd, side, up, turn) {    // move the light (or its kit) relat
 }
 function placeTools(o) {
   const line = o.k==='string' || o.k==='rope', L = o.L;
+  if (L.unplaced && !line && !tool) tool = 'move';                              // a light not placed yet: the next tap on the plan puts it there
   const h = L.wrap ? L.wrap.top : line ? (L.path?.[0]?.[1] ?? 1.2) : (L.pos?.[1] ?? 1);
   return `<div class="tools">
       ${line ? `<button class="btn ${tool==='draw'?'on':''}" data-tool="draw">${tool==='draw'?'Finish line':'Draw its line'}</button><button class="btn ${tool==='wrap'?'on':''}" data-tool="wrap">Wrap around a tree</button>`
-             : `<button class="btn ${tool==='move'?'on':''}" data-tool="move">Move</button>${o.k!=='ceiling'?`<button class="btn ${tool==='aim'?'on':''}" data-tool="aim">Aim</button>`:''}`}
+             : ''}<button class="btn" id="findIt" title="Blink the real light">Find it</button>
     </div>
     ${line && !L.unplaced ? `<div class="meta" style="margin-top:8px">Drawn: ${o.drawnLen.toFixed(1)} m · real length: ${o.realLen} m${o.drawnLen > o.realLen*1.05 ? ' — longer than the real light' : ''}</div>` : ''}
     ${o.head != null ? `<div class="seg sub"><button class="${groupKit?'on':''}" data-grp="1">Whole kit · ${(layout[o.id].heads||[]).length} floods</button><button class="${groupKit?'':'on'}" data-grp="0">This flood only</button></div>` : ''}
@@ -419,6 +457,7 @@ function placeTools(o) {
 function hintText(o) {
   if (!placing) return '';
   if (!o) return 'Pick a light from the list, then tap the plan.';
+  if (!o.L.unplaced && !tool && o.k !== 'string' && o.k !== 'rope') return o.k === 'ceiling' ? 'Drag it to move it.' : 'Drag it to move it. Drag the orange ring to aim it.';
   if (tool === 'move') return planView ? 'Tap where this light is. Switch to 3D view to fix it to a hut, wall or tree.' : 'Tap the ground, or a hut, wall or tree to fix it there. Drag to turn the garden.';
   if (tool === 'aim') return 'Tap where it points — the ground, a wall or a tree.';
   if (tool === 'wrap') return 'Tap the pine it wraps around. Then set how high it goes with the slider.';
@@ -472,7 +511,7 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add
 let savedView = null, planView = true;
 function topView(on) {      // on: placing mode starts in the flat plan; off: back to the normal 3D view
   if (on) { savedView = { p:camera.position.clone(), t:controls.target.clone() }; setPlan(true); }
-  else { crownMat.opacity = 1; crownMat.depthWrite = true; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45;
+  else { crownMat.opacity = .16; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45;
     if (savedView) { camera.position.copy(savedView.p); controls.target.copy(savedView.t); } controls.update(); }
   $('#viewBtn').hidden = !on;
 }
@@ -481,7 +520,7 @@ function setPlan(p) {
   if (p) { const c = toWorld(new THREE.Vector3(9, 0, 22)); controls.target.copy(c); camera.position.set(c.x, 46, c.z + .01); controls.enableRotate = false; controls.maxPolarAngle = .01; crownMat.opacity = .1; crownMat.depthWrite = false; }
   else { const o = selUnit(), t = toWorld(o ? o.anchor : new THREE.Vector3(9,0,22));
     controls.target.set(t.x, Math.min(2, t.y), t.z); camera.position.set(t.x + 9, 10, t.z + 14);
-    controls.enableRotate = true; controls.maxPolarAngle = 1.5; crownMat.opacity = .35; crownMat.depthWrite = false; }
+    controls.enableRotate = true; controls.maxPolarAngle = 1.5; crownMat.opacity = .16; crownMat.depthWrite = false; }
   hemi.intensity = Math.max(HEMI0, .75); moon.intensity = Math.max(MOON0, .3); controls.update();   // a little brighter than night while placing, so paths and walls are readable
 }
 $('#viewBtn').onclick = () => setPlan(!planView);
@@ -493,6 +532,44 @@ $('#placeBtn').onclick = () => {
 };
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null;
+// ---- placing by dragging (like setting up a Hue entertainment area): drag a light to move it, drag its orange ring to aim it ----
+let drag = null, dragT = 0; const dragPlane = new THREE.Plane(), dragHit = new THREE.Vector3();
+function planAt(e, y) { ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
+  dragPlane.set(new THREE.Vector3(0, 1, 0), -y); return ray.ray.intersectPlane(dragPlane, dragHit) ? toPlan(dragHit.clone()) : null; }
+const kitUnits = o => groupKit && o.head != null ? [...units.values()].filter(u => u.id === o.id && !u.L.unplaced) : [o];
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!placing || painting) return;
+  ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
+  const aims = [...units.values()].filter(u => u.aimPick && u.aimPick.visible).map(u => u.aimPick);
+  const ah = ray.intersectObjects(aims, false)[0];
+  if (ah) { const o = units.get(ah.object.userData.aimOf); drag = { type:'aim', o, y:levelHeight(o.L.aim[0], o.L.aim[2]) }; controls.enabled = false; return; }
+  const hit = ray.intersectObjects(pickLights, false).find(h => { const u = units.get(ukey(h.object.userData.id, h.object.userData.head)); return u && !u.L.unplaced; });
+  if (!hit) return;
+  const o = units.get(ukey(hit.object.userData.id, hit.object.userData.head)), y = levelHeight(o.anchor.x, o.anchor.z), start = planAt(e, y);
+  if (!start) return;
+  if (!sel || sel.id !== o.id || sel.head !== o.head) { sel = { id:o.id, head:o.head }; tool = null; allOpen = false; mySheet = false; refreshSelection(); renderPlaceList(); }
+  drag = { type:'move', o, y, start, kit:kitUnits(o), dx:0, dz:0 }; controls.enabled = false;
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!drag) return; const p = planAt(e, drag.y); if (!p) return;
+  if (drag.type === 'move') { drag.dx = p.x - drag.start.x; drag.dz = p.z - drag.start.z; drag.kit.forEach(u => u.group.position.set(drag.dx, 0, drag.dz)); }
+  else { drag.o.L.aim = [p.x, levelHeight(p.x, p.z), p.z]; const now = performance.now(); if (now - dragT > 120) { dragT = now; buildLights(); } }
+});
+function endDrag() {
+  if (!drag) return; const d0 = drag; drag = null; controls.enabled = true;
+  if (d0.type === 'move' && Math.hypot(d0.dx, d0.dz) > .05) {
+    const Ls = groupKit && d0.o.head != null ? (layout[d0.o.id].heads || []).filter(x => x && !x.unplaced) : [d0.o.L];
+    Ls.forEach(L => { const sh = p => { const g0 = levelHeight(p[0], p[2]), g1 = levelHeight(p[0] + d0.dx, p[2] + d0.dz); return [p[0] + d0.dx, p[1] + (p[1] - g0 < 1.5 ? g1 - g0 : 0), p[2] + d0.dz]; };
+      if (L.pos) L.pos = sh(L.pos); if (L.aim) L.aim = [L.aim[0] + d0.dx, L.aim[1], L.aim[2] + d0.dz]; if (L.path) L.path = L.path.map(sh); delete L.wrap; });
+    down = null; buildLights(); saveLayout(); renderSheet();
+  } else if (d0.type === 'aim') { down = null; buildLights(); saveLayout(); }
+  else d0.kit.forEach(u => u.group.position.set(0, 0, 0));
+}
+renderer.domElement.addEventListener('pointerup', endDrag); renderer.domElement.addEventListener('pointercancel', endDrag);
+// Find it: blink the real light three times, so you can tell which one you're placing
+async function findLight(id) { const d = dev(id); if (!d) return; const was = (d.state || {}).onOff !== 0;
+  for (let i = 0; i < 3; i++) { setLight(id, { on:false }); await new Promise(r => setTimeout(r, 450)); setLight(id, { on:true }); await new Promise(r => setTimeout(r, 450)); }
+  if (!was) setLight(id, { on:false }); }
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, Date.now()]; });
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX-down[0], e.clientY-down[1]) > 8 || Date.now()-down[2] > 500) return;
@@ -524,7 +601,7 @@ renderer.domElement.addEventListener('pointerup', e => {
         if (x.unplaced || L.unplaced || !x.pos) { x.pos = [np[0] + (i - idx) * .6, np[1], np[2]]; x.aim = [x.pos[0], 0, x.pos[2] + 3]; delete x.unplaced; }   // floods still waiting line up beside it
         else { x.pos = [x.pos[0] + dx, x.pos[1], x.pos[2] + dz]; if (x.aim) x.aim = [x.aim[0] + dx, x.aim[1], x.aim[2] + dz]; } });
       L.pos = np; L.aim = L.aim ? [L.aim[0]+dx, L.aim[1], L.aim[2]+dz] : [np[0], 0, np[2]+3];
-      delete L.unplaced; tool = o.k !== 'ceiling' ? 'aim' : null; toast(onGround ? 'Placed on the ground' : 'Fixed to the surface you tapped'); }
+      delete L.unplaced; tool = null; toast(o.k === 'ceiling' ? 'Placed. Drag it to fine-tune' : 'Placed. Drag the orange ring to aim it'); }
     else if (tool === 'aim') { L.aim = [p.x, p.y, p.z]; tool = null; }
     else if (tool === 'draw') { const h = $('#height') ? +$('#height').value : 1.2;
       drawPts.push(onGround ? [p.x, Math.max(ground + .2, h), p.z] : [mount.x, mount.y, mount.z]); if (drawPts.length >= 2) { L.path = drawPts.slice(); delete L.unplaced; delete L.wrap; } }
@@ -568,6 +645,11 @@ document.addEventListener('click', async e => {
   if (t.closest && t.closest('#lmenu')) $('#lmenu').hidden = true;
   if (t.dataset.all !== undefined) { mySheet = false; painting = false; sel = null; tool = null; gScenes = null; allOpen = true; refreshSelection(); renderPlaceList(); leaveEdit(); return; }
   if (t.id === 'allClose') { allOpen = false; renderSheet(); renderPlaceList(); return; }
+  if (t.id === 'tunSet') { REMOTE = Object.assign(REMOTE || {}, { setup:true }); renderSheet(); setTimeout(() => $('#tunTok')?.focus(), 50); return; }
+  if (t.id === 'tunCancel') { REMOTE.setup = false; renderSheet(); return; }
+  if (t.id === 'tunSave') { const tok = $('#tunTok').value; const r = await api('/api/remote', { token:tok }), j = await r.json();
+    if (!r.ok) return toast(j.error || 'Could not save'); REMOTE = null; toast('Saved. Connecting… (first time takes a minute)'); renderSheet(); return; }
+  if (t.id === 'tunOff') { if (!confirm('Turn off access from outside Hideout?')) return; await api('/api/remote', { off:true }); REMOTE = null; renderSheet(); return; }
   if (t.id === 'macCheck') { toast('Checking GitHub…'); try { const j = await (await api('/api/check-update', {})).json();
       if (j.error) toast('Couldn\'t check: ' + j.error); else if (j.installing) { toast(`Installing version ${j.latest}… the page reloads by itself`); setTimeout(() => location.reload(), 9000); } else toast(`Up to date (version ${j.version})`);
     } catch { toast('Could not reach the Mac'); } MACINFO = null; return; }
@@ -615,6 +697,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.gk) return loadGovee(sel.id, t.dataset.gk);
   if (t.dataset.gs !== undefined) { runGoveeScene(sel.id, gScenes.list[+t.dataset.gs], gScenes.kind, undefined, partOf());  renderSheet(); return; }
   if (t.dataset.grad !== undefined) { applyGradient(sel.id, GRADS[+t.dataset.grad].c.map(rgbOf)); renderSheet(); return; }
+  if (t.id === 'findIt') { const o = selUnit(); if (o) { findLight(o.id); toast('Blinking the real light…'); } return; }
   if (t.dataset.grp !== undefined) { groupKit = t.dataset.grp === '1'; renderSheet(); return; }
   if (t.dataset.nudge) { const o = selUnit(); if (!o) return; const k = t.dataset.nudge, s = nudgeStep;
     if (k === 'step') { nudgeStep = STEPS[(STEPS.indexOf(nudgeStep) + 1) % STEPS.length]; renderSheet(); return; }

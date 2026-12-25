@@ -28,33 +28,52 @@ HGv.sun.color.set(0x8aa0d0); HGv.sun.intensity = .16; HGv.sun.position.set(HGv.C
     o.material = swap.get(m); });
   HGv.CANO.material = HGv.CANO.material; }
 const crowns = HGv.CANO, crownMat = crowns.material; crownMat.transparent = true;
-// ---- line-art garden: no colours or textures, dark surfaces with light outlines, so the lights and where they land stand out ----
-const LINEART = { face:0x2a2f39, line:0xb4bccb };
-{ const done = new Set(), segs = [], v = new THREE.Vector3(), t0 = performance.now(), C = HGv.CEN;
+// ---- line-art garden, built for speed: every static surface merged into a few dark chunks + one set of outlines,
+//      no shadows, no real-time lights (each light draws its own glow and pool instead) ----
+const LINEART = { face:0x1c2028, line:0xc2c9d6 };
+{ const t0 = performance.now(), C = HGv.CEN, v = new THREE.Vector3(), nm = new THREE.Matrix3(), CH = 22;
+  renderer.shadowMap.enabled = false;
+  try { HGv.SIMBA && HGv.SIMBA.root && HGv.SIMBA.root.parent && HGv.SIMBA.root.parent.remove(HGv.SIMBA.root); } catch {}   // the dog stays out of the lights view
   scene.updateMatrixWorld(true);
+  const chunks = new Map(), segs = [], drop = [];
   scene.traverse(o => {
-    if (o.isLine || o.isLineSegments) { o.visible = false; return; }                // the painting's own pencil strokes
-    if (!o.isMesh || !o.material || o.isSprite) return;
-    [].concat(o.material).forEach(m => { if (done.has(m) || m.isShaderMaterial || m.isSpriteMaterial || m.isPointsMaterial) return; done.add(m);
-      if (m.color) m.color.set(LINEART.face); m.map = null; m.vertexColors = false; if (m.emissive) m.emissive.set(0); m.emissiveMap = null; m.needsUpdate = true; });
-    if (o.isInstancedMesh || !o.visible) return;
-    const g = o.geometry, tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
-    if (tris > 6000) return;                                                         // terrain and dense foliage: surfaces only
+    if (o.isLight && !o.isHemisphereLight && !o.isDirectionalLight) { o.visible = false; return; }
+    if (o.isLine || o.isLineSegments) { drop.push(o); return; }                       // the painting's own pencil strokes
+    o.castShadow = o.receiveShadow = false;
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.isSprite || !o.material) return;
+    const m0 = [].concat(o.material)[0]; if (m0.isShaderMaterial || m0.isPointsMaterial) return;
+    let vis = true; for (let p = o; p; p = p.parent) if (!p.visible) { vis = false; break; }
+    drop.push(o); if (!vis || m0.visible === false || m0.opacity === 0) return;
+    const g = o.geometry, pos = g.attributes.position, nor = g.attributes.normal, idx = g.index, n = idx ? idx.count : pos.count;
     if (!g.boundingSphere) g.computeBoundingSphere();
-    v.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld); if (Math.hypot(v.x - C.x, v.z - C.z) > 75) return;
-    const e = new THREE.EdgesGeometry(g, 28), p = e.attributes.position;
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); segs.push(v.x, v.y, v.z); }
-    e.dispose();
+    v.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld); const far = Math.hypot(v.x - C.x, v.z - C.z);
+    if (far > 140) return;                                                            // far-away neighbourhood: leave out
+    const key = Math.floor(v.x / CH) + ',' + Math.floor(v.z / CH);
+    let ch = chunks.get(key); if (!ch) chunks.set(key, ch = { p:[], n:[] });
+    nm.getNormalMatrix(o.matrixWorld);
+    for (let i = 0; i < n; i++) { const j = idx ? idx.getX(i) : i;
+      v.fromBufferAttribute(pos, j).applyMatrix4(o.matrixWorld); ch.p.push(v.x, v.y, v.z);
+      if (nor) { v.fromBufferAttribute(nor, j).applyMatrix3(nm).normalize(); ch.n.push(v.x, v.y, v.z); } else ch.n.push(0, 1, 0); }
+    if (far < 75 && n / 3 <= 6000) {                                                  // outlines for buildings, huts, furniture, trunks
+      const e = new THREE.EdgesGeometry(g, 28), ep = e.attributes.position;
+      for (let i = 0; i < ep.count; i++) { v.fromBufferAttribute(ep, i).applyMatrix4(o.matrixWorld); segs.push(v.x, v.y, v.z); }
+      e.dispose(); }
   });
+  drop.forEach(o => o.parent && o.parent.remove(o));
+  const faceMat = new THREE.MeshBasicMaterial({ color:LINEART.face });
+  chunks.forEach(ch => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ch.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(ch.n, 3));
+    g.computeBoundingSphere(); g.computeBoundingBox(); const m = new THREE.Mesh(g, faceMat); m.matrixAutoUpdate = false; m.userData.garden = true; scene.add(m); });
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(segs, 3));
-  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color:LINEART.line, transparent:true, opacity:.5, fog:true, depthWrite:false }));
-  lines.renderOrder = 1; scene.add(lines); globalThis.LINEART_LINES = lines;
-  console.log('line art', (segs.length / 6) | 0, 'edges in', Math.round(performance.now() - t0), 'ms');
-  crownMat.opacity = .35; }
+  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color:LINEART.line, transparent:true, opacity:.5, depthWrite:false }));
+  lines.renderOrder = 1; lines.matrixAutoUpdate = false; scene.add(lines); globalThis.LINEART_LINES = lines;
+  scene.traverse(o => { if (o.isInstancedMesh && o.material && o.material !== crownMat) o.material = new THREE.MeshBasicMaterial({ color:LINEART.face, transparent:true, opacity:.3, depthWrite:false }); });   // other trees and hedges: faint, see-through
+  try { HGv.SIMBA && HGv.SIMBA.root && (HGv.SIMBA.root.visible = false); } catch {}
+  console.log('line art:', chunks.size, 'chunks,', (segs.length / 6) | 0, 'edges,', Math.round(performance.now() - t0), 'ms');
+  crownMat.opacity = .16; crownMat.depthWrite = false; }
 const hemi = HGv.hemi, HEMI0 = hemi.intensity, moon = HGv.sun, MOON0 = moon.intensity;
 
 // filmic tone mapping keeps bright floods from burning the ground to white
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2; controls.maxDistance = 110;

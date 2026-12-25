@@ -119,3 +119,17 @@ The garden is drawn as line art at night: dark surfaces with light outlines, so 
 
 ## Moving lights precisely
 In Place lights, open a light: the arrow pad moves it away from / towards you and left / right as you are looking, ⟲ ⟳ turn it, ▼ ▲ lower and raise it. The middle button sets the step: 10 cm, 50 cm or 1 m. For floods, **Whole kit** moves and turns all the floods of that kit together; **This flood only** moves just one. Changes are saved straight away.
+
+## Placing lights (drag and drop)
+Tap **Place lights**. Every light shows its name. **Drag a light** to move it (a flood kit moves as one; pick *This flood only* to move one flood).
+**Drag the orange ring** to aim a flood or the projector. A light that isn't placed yet: pick it in the list, then tap where it goes.
+**Find it** blinks the real light so you know which one you're placing. The arrow pad is there for fine adjustments.
+
+## Away from Hideout (only you and people you allow)
+Uses a Cloudflare Tunnel with Cloudflare Access: the page gets its own web address, and only the email addresses you allow can open it
+(they get a one-time code by email). The PIN is still asked too. Set it up once in the Cloudflare dashboard, then paste the tunnel token
+in the page: **All lights → Away from Hideout → Set up…**. The Mac downloads and runs the tunnel itself, also after restarts.
+
+## Speed
+The garden is drawn as merged line art with no real-time lighting or shadows; each light draws a soft pool where its light lands.
+The page draws at most ~30 frames a second, so it runs on older Macs.

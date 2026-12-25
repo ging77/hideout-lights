@@ -591,17 +591,52 @@ async function checkForUpdate(install = true) {
 }
 if (!process.env.NO_AUTO_UPDATE) { setTimeout(checkForUpdate, 20_000); setInterval(checkForUpdate, 10 * 60_000); }
 
+// ---------- Away from Hideout: a Cloudflare Tunnel (only people you allow in Cloudflare Access can reach the page) ----------
+// The tunnel token is pasted once in the page (All lights → Away from Hideout). The Mac downloads cloudflared by itself and keeps it running.
+const { spawn } = require('child_process');
+const TUNNEL_TOKEN_FILE = path.join(os.homedir(), '.hideout-tunnel-token'), CF_BIN = path.join(__dirname, 'bin', 'cloudflared');
+const tunnel = { proc: null, state: 'off', note: '', since: 0 };
+async function ensureCloudflared() {
+  if (fs.existsSync(CF_BIN)) return CF_BIN;
+  fs.mkdirSync(path.dirname(CF_BIN), { recursive: true });
+  const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+  tunnel.state = 'downloading'; tunnel.note = 'Downloading the secure tunnel program…';
+  const r = await fetch(`https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-${arch}.tgz`);
+  if (!r.ok) throw new Error(`couldn't download cloudflared (${r.status})`);
+  const tgz = path.join(path.dirname(CF_BIN), 'cloudflared.tgz'); fs.writeFileSync(tgz, Buffer.from(await r.arrayBuffer()));
+  await new Promise((ok, no) => execFile('tar', ['-xzf', tgz, '-C', path.dirname(CF_BIN)], e => e ? no(e) : ok()));
+  fs.rmSync(tgz, { force: true }); fs.chmodSync(CF_BIN, 0o755); return CF_BIN;
+}
+async function startTunnel() {
+  let token = ''; try { token = fs.readFileSync(TUNNEL_TOKEN_FILE, 'utf8').trim(); } catch {}
+  if (!token || tunnel.proc) return;
+  try { await ensureCloudflared(); } catch (e) { tunnel.state = 'error'; tunnel.note = e.message; return; }
+  tunnel.state = 'starting'; tunnel.note = ''; tunnel.since = Date.now();
+  const p = spawn(CF_BIN, ['tunnel', '--no-autoupdate', 'run', '--token', token], { stdio: ['ignore', 'pipe', 'pipe'] }); tunnel.proc = p;
+  const watch = b => { const t = b.toString(); if (/Registered tunnel connection/i.test(t)) { tunnel.state = 'on'; tunnel.note = ''; }
+    if (/Unauthorized|invalid token|Provided Tunnel token is not valid/i.test(t)) { tunnel.state = 'error'; tunnel.note = 'Cloudflare refused the token'; } };
+  p.stdout.on('data', watch); p.stderr.on('data', watch);
+  p.on('error', e => { tunnel.proc = null; tunnel.state = 'error'; tunnel.note = e.message; });
+  p.on('exit', code => { tunnel.proc = null; if (tunnel.state !== 'error') { tunnel.state = 'restarting'; } setTimeout(startTunnel, tunnel.state === 'error' ? 5 * 60_000 : 10_000); });
+}
+const stopTunnel = () => { if (tunnel.proc) { tunnel.state = 'off'; tunnel.proc.removeAllListeners('exit'); tunnel.proc.kill(); tunnel.proc = null; } };
+process.on('exit', () => { try { tunnel.proc && tunnel.proc.kill(); } catch {} });
+setTimeout(startTunnel, 3000);
+
 // ---------- HTTP ----------
 // ---------- PIN (the Wi-Fi is shared with guests) ----------
 // Set with HIDEOUT_PIN, or put the PIN in the file ~/.hideout-pin (start.sh does this).
 const PIN = (process.env.HIDEOUT_PIN || '').trim();
 const crypto = require('crypto');
+// a request through the secure tunnel also arrives from the Mac itself, so it's only "the Mac" when no proxy added its headers
+const viaProxy = req => !!(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.headers['cf-ray']);
+const isMacItself = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '') && !viaProxy(req);
+const clientIp = req => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 const failures = new Map(); // ip -> { n, until }
 function pinOk(req) {
   if (!PIN) return true;
-  const from = req.socket.remoteAddress || '';
-  if (from === '127.0.0.1' || from === '::1' || from === '::ffff:127.0.0.1') return true;   // the Mac itself
-  const ip = req.socket.remoteAddress || '';
+  if (isMacItself(req)) return true;                // the Mac itself
+  const ip = clientIp(req);
   const f = failures.get(ip);
   if (f && f.until > Date.now()) return 'locked';
   const given = Buffer.from(String(req.headers['x-pin'] || ''));
@@ -632,7 +667,7 @@ const server = http.createServer(async (req, res) => {
     return json({ version: VERSION, startedAt: STARTED, update: { repo: REPO, latest: updateInfo.latest, checkedAt: updateInfo.checkedAt, error: updateInfo.error, auto: !process.env.NO_AUTO_UPDATE }, mac: os.hostname().replace(/\.local$/, ''), addresses: [`http://${os.hostname().replace(/\.local$/, '')}.local:${PORT}`, ...ips.map(ip => `http://${ip}:${PORT}`)], pin: !!PIN, key: !!API_KEY });
   }
   if (url.pathname === '/api/update' && req.method === 'POST') {
-    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+    const local = isMacItself(req);
     if (!PIN && !local) return json({ error: 'Set a PIN on the Mac before updating from another device.' }, 403);
     const chunks = []; let size = 0;
     req.on('data', c => { size += c.length; if (size < 40e6) chunks.push(c); });
@@ -641,6 +676,15 @@ const server = http.createServer(async (req, res) => {
       catch (e) { json({ error: e.message }, 400); }
     });
     return;
+  }
+  if (url.pathname === '/api/remote' && req.method === 'GET') return json({ configured: fs.existsSync(TUNNEL_TOKEN_FILE), state: tunnel.state, note: tunnel.note, viaTunnel: viaProxy(req) });
+  if (url.pathname === '/api/remote' && req.method === 'POST') {
+    const { token, off } = await body();
+    if (!PIN && !isMacItself(req)) return json({ error: 'Set a PIN on the Mac first.' }, 403);
+    if (off) { stopTunnel(); fs.rmSync(TUNNEL_TOKEN_FILE, { force: true }); return json({ ok: true }); }
+    const t = String(token || '').trim().replace(/^.*--token\s+/, '').replace(/^.*install\s+/, '').trim();   // also accepts the whole command Cloudflare shows
+    if (!/^[A-Za-z0-9_\-=.]{40,}$/.test(t)) return json({ error: 'That doesn\'t look like a tunnel token.' }, 400);
+    fs.writeFileSync(TUNNEL_TOKEN_FILE, t, { mode: 0o600 }); stopTunnel(); startTunnel(); return json({ ok: true });
   }
   if (url.pathname === '/api/check-update' && req.method === 'POST') { const i = await checkForUpdate(true); return json({ version: VERSION, latest: i.latest, error: i.error, installing: i.installing }); }
   if (url.pathname === '/api/restart' && req.method === 'POST') { json({ ok: true }); setTimeout(() => process.exit(75), 300); return; }
