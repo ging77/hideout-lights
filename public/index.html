@@ -2077,12 +2077,13 @@ function addUnit(d, head, L) {
       o.light = new THREE.SpotLight(0xffffff, 0, 30, ang, .6, 1.8); o.light.position.copy(p); o.light.target.position.copy(aim);
       { const R = Math.min(7, Math.max(.8, Math.tan(ang) * len)), onWall = aim.y - levelHeight(aim.x, aim.z) > .4;
         const flat = new THREE.Vector3(aim.x - p.x, 0, aim.z - p.z), slope = Math.max(.25, (p.y - aim.y) / len);
-        const q = onWall ? pool(aim, R, R, p) : pool(aim, R, Math.min(9, R / slope), null);
+        const face = onWall && L.aimN ? aim.clone().add(new THREE.Vector3(...L.aimN)) : p;   // on a tree or wall the pool lies on that surface
+        const q = onWall ? pool(aim, R, R, face) : pool(aim, R, Math.min(9, R / slope), null);
         if (!onWall && flat.lengthSq() > .01) q.rotation.z = Math.atan2(-flat.x, -flat.z);   // stretch the pool along the beam
         group.add(q); o.pools = [q]; o.poolK = k === 'projector' ? .55 : .8; o.aimPt = aim;
         const ah = new THREE.Mesh(new THREE.RingGeometry(.32, .48, 28), new THREE.MeshBasicMaterial({ color:'#ff7a2f', side:THREE.DoubleSide, transparent:true, depthTest:false }));
         const ap = new THREE.Mesh(new THREE.CircleGeometry(.9, 12), new THREE.MeshBasicMaterial({ visible:false, side:THREE.DoubleSide }));
-        [ah, ap].forEach(x => { x.position.copy(aim); if (onWall) { x.lookAt(p); x.translateZ(.08); } else { x.rotation.x = -Math.PI/2; x.position.y = levelHeight(aim.x, aim.z) + .07; } group.add(x); });
+        [ah, ap].forEach(x => { x.position.copy(aim); if (onWall) { x.lookAt(face); x.translateZ(.08); } else { x.rotation.x = -Math.PI/2; x.position.y = levelHeight(aim.x, aim.z) + .07; } group.add(x); });
         ah.renderOrder = 5; ah.visible = false; o.aimH = ah; o.aimPick = ap; ap.userData.aimOf = ukey(d.id, head); }
       // visible beam: faint haze that fades out within a few metres of the light, and fades where you look along it
       const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.tan(ang)*len, len, 28, 6, true), new THREE.ShaderMaterial({ transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide,
@@ -2382,6 +2383,7 @@ function nudge(o, fwd, side, up, turn) {    // move the light (or its kit) relat
     if (L.wrap) continue;
     const mv = p => [p[0] + dx, Math.max(0, p[1] + up), p[2] + dz];
     if (L.pos) {
+      if (turn) delete L.aimN;
       if (turn && Ls.length === 1 && L.aim) L.aim = rot(L.aim, L.pos[0], L.pos[2]);           // one light: turn where it points
       else if (turn) { L.pos = rot(L.pos, cx, cz); if (L.aim) L.aim = rot(L.aim, cx, cz); }       // a kit: turn the whole group
       L.pos = mv(L.pos); if (L.aim) L.aim = [L.aim[0] + dx, L.aim[1], L.aim[2] + dz];
@@ -2401,6 +2403,7 @@ function placeTools(o) {
     </div>
     ${line && !L.unplaced ? `<div class="meta" style="margin-top:8px">Drawn: ${o.drawnLen.toFixed(1)} m · real length: ${o.realLen} m${o.drawnLen > o.realLen*1.05 ? ' — longer than the real light' : ''}</div>` : ''}
     ${o.head != null ? `<div class="seg sub"><button class="${groupKit?'on':''}" data-grp="1">Whole kit · ${(layout[o.id].heads||[]).length} floods</button><button class="${groupKit?'':'on'}" data-grp="0">This flood only</button></div>` : ''}
+    ${o.aimH ? `<div class="seg sub"><button class="${aimGround?'':'on'}" data-aimg="0">Aim at trees &amp; walls</button><button class="${aimGround?'on':''}" data-aimg="1">Ground only</button></div>` : ''}
     ${!L.unplaced && !L.wrap ? `<div class="pad">
         <button data-nudge="turnL" title="Turn left">⟲</button><button data-nudge="fwd" title="Away from you">↑</button><button data-nudge="turnR" title="Turn right">⟳</button>
         <button data-nudge="left" title="Left">←</button><button data-nudge="step" class="step" title="Step size">${nudgeStep < 1 ? Math.round(nudgeStep * 100) + ' cm' : nudgeStep + ' m'}</button><button data-nudge="right" title="Right">→</button>
@@ -2558,7 +2561,9 @@ $('#placeBtn').onclick = () => {
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null;
 // ---- placing by dragging (like setting up a Hue entertainment area): drag a light to move it, drag its orange ring to aim it ----
-let drag = null, dragT = 0; const dragPlane = new THREE.Plane(), dragHit = new THREE.Vector3();
+let drag = null, dragT = 0, SURF = null, aimGround = false;   // aimGround: the ring ignores trees and walls (to aim at ground under a canopy)
+const surfaces = () => SURF || (SURF = (() => { const a = []; scene.traverse(o => { if ((o.isMesh || o.isInstancedMesh) && (o.userData.garden || o.isInstancedMesh || o === crowns) && !LG.getObjectById(o.id)) a.push(o); }); return a; })());   // everything a light can land on: ground, walls, huts, trunks, tree tops
+const dragPlane = new THREE.Plane(), dragHit = new THREE.Vector3();
 function planAt(e, y) { ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
   dragPlane.set(new THREE.Vector3(0, 1, 0), -y); return ray.ray.intersectPlane(dragPlane, dragHit) ? toPlan(dragHit.clone()) : null; }
 const kitUnits = o => groupKit && o.head != null ? [...units.values()].filter(u => u.id === o.id && !u.L.unplaced) : [o];
@@ -2567,7 +2572,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
   ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
   const aims = [...units.values()].filter(u => u.aimPick && u.aimPick.visible).map(u => u.aimPick);
   const ah = ray.intersectObjects(aims, false)[0];
-  if (ah) { const o = units.get(ah.object.userData.aimOf); drag = { type:'aim', o, y:levelHeight(o.L.aim[0], o.L.aim[2]) }; controls.enabled = false; down = null; tool = null; return; }   // grabbing the ring only ever aims: never a tap that moves the light
+  if (ah) { const o = units.get(ah.object.userData.aimOf); drag = { type:'aim', rt:0, o, y:levelHeight(o.L.aim[0], o.L.aim[2]) }; controls.enabled = false; down = null; tool = null; return; }   // grabbing the ring only ever aims: never a tap that moves the light
   const hit = ray.intersectObjects(pickLights, false).find(h => { const u = units.get(ukey(h.object.userData.id, h.object.userData.head)); return u && !u.L.unplaced; });
   if (!hit) return;
   const o = units.get(ukey(hit.object.userData.id, hit.object.userData.head)), y = levelHeight(o.anchor.x, o.anchor.z), start = planAt(e, y);
@@ -2578,7 +2583,20 @@ renderer.domElement.addEventListener('pointerdown', e => {
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return; const p = planAt(e, drag.y); if (!p) return;
   if (drag.type === 'move') { drag.dx = p.x - drag.start.x; drag.dz = p.z - drag.start.z; drag.kit.forEach(u => u.group.position.set(drag.dx, 0, drag.dz)); }
-  else { drag.o.L.aim = [p.x, levelHeight(p.x, p.z), p.z]; const now = performance.now(); if (now - dragT > 120) { dragT = now; buildLights(); } }
+  else {                                // the ring slides over whatever is under the finger: ground, walls, huts, trunks, tree tops
+    const now = performance.now(); if (now - drag.rt < 35) return; drag.rt = now;
+    ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
+    const hit = aimGround ? null : ray.intersectObjects(surfaces(), false)[0];
+    let ap = p;                          // fallback: the ground under the finger
+    if (hit) { ap = toPlan(hit.point.clone()); ap.y = hit.point.y; }
+    else ap = { x:p.x, y:levelHeight(p.x, p.z), z:p.z };
+    drag.o.L.aim = [ap.x, ap.y, ap.z];
+    if (hit && hit.face) { const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld); drag.o.L.aimN = [+n.x.toFixed(3), +n.y.toFixed(3), +n.z.toFixed(3)]; } else delete drag.o.L.aimN;
+    const h = drag.o.aimH; if (h) {      // move the ring at once, lying on the surface it's on
+      const wp = toWorld(new THREE.Vector3(ap.x, ap.y, ap.z)), lp = LG.worldToLocal(wp.clone());
+      h.position.copy(lp); if (hit && hit.face) { const nrm = hit.face.normal.clone().transformDirection(hit.object.matrixWorld); h.lookAt(LG.worldToLocal(wp.clone().add(nrm))); h.translateZ(.06); } else { h.rotation.set(-Math.PI/2, 0, 0); h.position.y += .07; } }
+    if (now - dragT > 140) { dragT = now; buildLights(); }
+  }
 });
 function endDrag() {
   if (!drag) return; const d0 = drag; drag = null; controls.enabled = true;
@@ -2723,6 +2741,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.gs !== undefined) { runGoveeScene(sel.id, gScenes.list[+t.dataset.gs], gScenes.kind, undefined, partOf());  renderSheet(); return; }
   if (t.dataset.grad !== undefined) { applyGradient(sel.id, GRADS[+t.dataset.grad].c.map(rgbOf)); renderSheet(); return; }
   if (t.id === 'findIt') { const o = selUnit(); if (o) { findLight(o.id); toast('Blinking the real light…'); } return; }
+  if (t.dataset.aimg !== undefined) { aimGround = t.dataset.aimg === '1'; renderSheet(); return; }
   if (t.dataset.grp !== undefined) { groupKit = t.dataset.grp === '1'; renderSheet(); return; }
   if (t.dataset.nudge) { const o = selUnit(); if (!o) return; const k = t.dataset.nudge, s = nudgeStep;
     if (k === 'step') { nudgeStep = STEPS[(STEPS.indexOf(nudgeStep) + 1) % STEPS.length]; renderSheet(); return; }
