@@ -240,7 +240,7 @@ function colourFor(d, seg, t) {
 // ======================= RENDER LOOP =======================
 const clock = new THREE.Clock(); let tAll = 0; const tmpC = new THREE.Color();
 let tick = function () {
-  const dt = Math.min(.05, clock.getDelta()); tAll += dt;
+  const dt = Math.min(.05, clock.getDelta()); if (!placing) tAll += dt;   // placing: everything holds still
   const ease = 1 - Math.pow(.0001, dt);
   units.forEach(o => {
     const d = dev(o.id); if (!d) return;
@@ -248,13 +248,13 @@ let tick = function () {
       e.cur.lerp(tmpC, ease); e.curB += (b - e.curB) * ease;
       const lit = e.cur.clone().multiplyScalar(Math.min(1, .25 + e.curB)); e.set(e.cur, e.curB, lit); });
     // lights not placed yet only show as small markers by the gate: they don't light the garden
-    if (o.pools && o.lightEl) { const v = o.L.unplaced ? 0 : Math.min(1, o.lightEl.curB) * o.poolK; o.pools.forEach(q => { q.visible = v > .01; q.material.color.copy(o.lightEl.cur).multiplyScalar(v); }); }
+    if (o.pools && o.lightEl) { const v = o.L.unplaced ? 0 : Math.min(1, o.lightEl.curB) * o.poolK * (placing ? .45 : 1); o.pools.forEach(q => { q.visible = v > .01; q.material.color.copy(o.lightEl.cur).multiplyScalar(v); }); }
     if (o.beam) o.beam.visible = !o.L.unplaced; if (o.disc) o.disc.visible = !o.L.unplaced;
     if (o.label) { o.label.visible = placing; if (placing) { const s2 = Math.max(.5, camera.position.distanceTo(LG.localToWorld(o.anchor.clone())) / 22); o.label.scale.set(o.label.material.map.image.width / 52 * .55 * s2, .55 * s2, 1); } }
     if (o.aimH) { const on = placing && !o.L.unplaced && sel && sel.id === o.id && (sel.head === o.head || (groupKit && o.head != null)); o.aimH.visible = on; o.aimPick.visible = on; }
     if (o.anim) o.anim(tAll);
-    if (o.mark) o.mark.position.y = o.anchor.y + 1 + Math.sin(tAll*3)*.12;
-    if (o.ring.visible) o.ring.material.opacity = .6 + .35*Math.sin(tAll*4);
+    if (o.mark) o.mark.position.y = o.anchor.y + 1 + (placing ? 0 : Math.sin(tAll*3)*.12);
+    if (o.ring.visible) o.ring.material.opacity = placing ? .9 : .6 + .35*Math.sin(tAll*4);
   });
   controls.update();
 }
@@ -265,7 +265,7 @@ setInterval(() => { if (placing) return;          // keep each button's colour d
     if (o && dot && o.lightEl) dot.style.background = o.lightEl.curB > .03 ? '#' + o.lightEl.cur.getHexString() : '#3a3f48'; }); }, 400);
 let lastDraw = 0;
 globalThis.HGFRAME = () => {          // at most ~30 frames a second: plenty for lights, much lighter for older Macs
-  const now = performance.now(); if (now - lastDraw < 32) return; lastDraw = now;
+  const now = performance.now(); if (now - lastDraw < 32) return; if (placing && now - lastPoke > 700) return; lastDraw = now;
   tick(); renderer.setRenderTarget(null); renderer.render(scene, camera); };
 
 // ======================= UI =======================
@@ -458,7 +458,7 @@ function hintText(o) {
   if (!placing) return '';
   if (!o) return 'Pick a light from the list, then tap the plan.';
   if (!o.L.unplaced && !tool && o.k !== 'string' && o.k !== 'rope') return o.k === 'ceiling' ? 'Drag it to move it.' : 'Drag it to move it. Drag the orange ring to aim it.';
-  if (tool === 'move') return planView ? 'Tap where this light is. Switch to 3D view to fix it to a hut, wall or tree.' : 'Tap the ground, or a hut, wall or tree to fix it there. Drag to turn the garden.';
+  if (tool === 'move') return 'Tap where this light is: the ground, or a wall, hut or tree to fix it there. Drag empty space to turn and tilt the view.';
   if (tool === 'aim') return 'Tap where it points — the ground, a wall or a tree.';
   if (tool === 'wrap') return 'Tap the pine it wraps around. Then set how high it goes with the slider.';
   if (tool === 'draw') return drawPts.length ? `${drawPts.length} point${drawPts.length>1?'s':''} — keep tapping along the line, then Finish.` : 'Tap where the line starts, then along its route.';
@@ -509,21 +509,29 @@ function leaveEdit() { panelOffset(false); controls.maxPolarAngle = placing ? co
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(()=>el.classList.remove('show'), 1800); }
 
 let savedView = null, planView = true;
-function topView(on) {      // on: placing mode starts in the flat plan; off: back to the normal 3D view
-  if (on) { savedView = { p:camera.position.clone(), t:controls.target.clone() }; setPlan(true); }
-  else { crownMat.opacity = .16; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45;
+// ---- Place lights: lines only, nothing moving, turn and tilt freely to any angle ----
+function linesOnly(on) {                // hide surfaces and tree crowns; keep the outlines and the lights
+  scene.traverse(o => { if (o.userData.garden || o.isInstancedMesh) o.visible = !on; });
+  if (on) { linesOnly.bg = scene.background; linesOnly.fog = scene.fog; scene.background = new THREE.Color(0x0b0e14); scene.fog = null; }   // dark, no haze: just the drawing
+  else if (linesOnly.bg !== undefined) { scene.background = linesOnly.bg; scene.fog = linesOnly.fog; }
+  if (globalThis.LINEART_LINES) { LINEART_LINES.material.opacity = on ? .75 : .5; }
+}
+function topView(on) {      // on: placing starts looking straight down, but you can turn and tilt to any angle
+  if (on) { savedView = { p:camera.position.clone(), t:controls.target.clone() }; linesOnly(true); snapTop(); }
+  else { linesOnly(false); crownMat.opacity = .16; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2;
     if (savedView) { camera.position.copy(savedView.p); controls.target.copy(savedView.t); } controls.update(); }
-  $('#viewBtn').hidden = !on;
+  $('#viewBtn').hidden = !on; $('#viewBtn').textContent = 'Top view'; poke();
 }
-function setPlan(p) {
-  planView = p; $('#viewBtn').textContent = p ? '3D view' : 'Plan view';
-  if (p) { const c = toWorld(new THREE.Vector3(9, 0, 22)); controls.target.copy(c); camera.position.set(c.x, 46, c.z + .01); controls.enableRotate = false; controls.maxPolarAngle = .01; crownMat.opacity = .1; crownMat.depthWrite = false; }
-  else { const o = selUnit(), t = toWorld(o ? o.anchor : new THREE.Vector3(9,0,22));
-    controls.target.set(t.x, Math.min(2, t.y), t.z); camera.position.set(t.x + 9, 10, t.z + 14);
-    controls.enableRotate = true; controls.maxPolarAngle = 1.5; crownMat.opacity = .16; crownMat.depthWrite = false; }
-  hemi.intensity = Math.max(HEMI0, .75); moon.intensity = Math.max(MOON0, .3); controls.update();   // a little brighter than night while placing, so paths and walls are readable
+function snapTop() {                    // straight down over the light you're on (or the garden), still free to turn and tilt
+  const o = selUnit(), c = toWorld(o && !o.L.unplaced ? o.anchor.clone() : new THREE.Vector3(9, 0, 22)); c.y = Math.min(c.y, 1);
+  const h = o && !o.L.unplaced ? 16 : 46; controls.target.copy(c); camera.position.set(c.x, c.y + h, c.z + h * .18);   // almost straight down, slightly tilted so dragging either way turns it
+  controls.enableRotate = true; controls.maxPolarAngle = Math.PI - .05; controls.minDistance = .8; controls.update(); planView = true; poke();
 }
-$('#viewBtn').onclick = () => setPlan(!planView);
+let setPlan = p => p ? snapTop() : null;
+$('#viewBtn').onclick = () => snapTop();
+let lastPoke = 0; const poke = () => { lastPoke = performance.now(); };   // while placing, draw only when something changes
+controls.addEventListener('change', () => { poke(); planView = false; });
+['pointerdown','pointermove','pointerup','wheel','keydown','click','input','change'].forEach(ev => addEventListener(ev, () => { poke(); setTimeout(poke, 300); }, { passive:true }));
 $('#placeBtn').onclick = () => {
   placing = !placing; tool = null; drawPts = []; gScenes = null; document.body.classList.toggle('placing', placing);
   $('#placeBtn').classList.toggle('on', placing); $('#placeBtn').textContent = placing ? 'Done' : 'Place lights';
@@ -581,14 +589,14 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (placing && o && tool) {
     if (tool === 'wrap') {
-      const th = ray.intersectObjects(scene.children, true).find(h => h.object.visible && !LG.getObjectById(h.object.id) && h.object.material && h.object.material.visible !== false);
+      const th = ray.intersectObjects(scene.children, true).find(h => (h.object.visible || h.object.userData.garden) && !LG.getObjectById(h.object.id) && h.object.material && h.object.material.visible !== false);
       const ti = th ? nearestTrunk(th.point) : -1;
       if (ti < 0) { toast('Tap a pine trunk'); return; }
       const top = o.L.wrap?.top ?? 2.6;
       o.L.wrap = { tree:ti, top }; o.L.path = wrapPath(ti, top, o.realLen); delete o.L.unplaced; tool = null;
       toast(`Wrapped round the pine, ${o.realLen} m`); buildLights(); return;
     }
-    const hit = ray.intersectObjects(scene.children, true).find(h => h.object.visible && h.object !== crowns && !LG.getObjectById(h.object.id) && h.object.material && h.object.material.visible !== false && h.object.material.opacity !== 0 && !h.object.isSprite && !h.object.isLine); if (!hit) return;
+    const hit = ray.intersectObjects(scene.children, true).find(h => (h.object.visible || h.object.userData.garden) && h.object !== crowns && !LG.getObjectById(h.object.id) && h.object.material && h.object.material.visible !== false && h.object.material.opacity !== 0 && !h.object.isSprite && !h.object.isLine); if (!hit) return;
     const L = o.L, p = toPlan(hit.point), ground = levelHeight(p.x, p.z);
     const onGround = Math.abs(p.y - ground) < .12;                   // tapped the ground / a level, not a hut, tree or wall
     const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0,1,0);
