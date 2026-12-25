@@ -27,7 +27,7 @@ HGv.sun.color.set(0x8aa0d0); HGv.sun.intensity = .16; HGv.sun.position.set(HGv.C
       swap.set(m, p); }
     o.material = swap.get(m); });
   HGv.CANO.material = HGv.CANO.material; }
-const crowns = HGv.CANO, crownMat = crowns.material; crownMat.transparent = true;
+const crowns = HGv.CANO; let crownMat = crowns.material; crownMat.transparent = true; const CROWN_OP = .5;
 // ---- line-art garden, built for speed: every static surface merged into a few dark chunks + one set of outlines,
 //      no shadows, no real-time lights (each light draws its own glow and pool instead) ----
 const LINEART = { face:0x1c2028, line:0xc2c9d6 };
@@ -90,14 +90,25 @@ const LINEART = { face:0x1c2028, line:0xc2c9d6 };
   { const pts = BND.map(([x, z]) => new THREE.Vector3(x, (HGv.groundH ? HGv.groundH(x, z) : 0) + .05, z)); pts.push(pts[0].clone());   // Hideout's edge as one clean line
     const bl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color:0x7d8798, transparent:true, opacity:.8 })); bl.renderOrder = 1; scene.add(bl); }
   console.log('line art:', kept, 'triangles kept,', cut, 'outside Hideout removed,', chunks.size, 'chunks,', (segs.length / 6) | 0, 'edges,', Math.round(performance.now() - t0), 'ms');
-  crownMat.opacity = .07; crownMat.depthWrite = false; }
+  { // pine tops inside Hideout: a soft canopy with outlines, so lights below still show through
+    const g = crowns.geometry, pos = g.attributes.position, idx = g.index, n = idx ? idx.count : pos.count, p = [];
+    crowns.updateMatrixWorld(true);
+    for (let i = 0; i + 2 < n; i += 3) { const j = [0, 1, 2].map(q => idx ? idx.getX(i + q) : i + q);
+      a.fromBufferAttribute(pos, j[0]).applyMatrix4(crowns.matrixWorld); b2.fromBufferAttribute(pos, j[1]).applyMatrix4(crowns.matrixWorld); c3.fromBufferAttribute(pos, j[2]).applyMatrix4(crowns.matrixWorld);
+      if (inHideout((a.x + b2.x + c3.x) / 3, (a.z + b2.z + c3.z) / 3)) p.push(a.x, a.y, a.z, b2.x, b2.y, b2.z, c3.x, c3.y, c3.z); }
+    const ng = new THREE.BufferGeometry(); ng.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); ng.computeVertexNormals(); ng.computeBoundingSphere();
+    crowns.geometry = ng; crowns.matrix.identity(); crowns.matrixAutoUpdate = false; crowns.position.set(0, 0, 0); crowns.rotation.set(0, 0, 0); crowns.scale.set(1, 1, 1); crowns.updateMatrixWorld(true);
+    crownMat = crowns.material = new THREE.MeshBasicMaterial({ color:0x243029, transparent:true, opacity:CROWN_OP, depthWrite:false });
+    const ce = new THREE.EdgesGeometry(ng, 75), cl = new THREE.LineSegments(ce, new THREE.LineBasicMaterial({ color:0x8fae9c, transparent:true, opacity:.25, depthWrite:false }));
+    cl.renderOrder = 1; cl.matrixAutoUpdate = false; scene.add(cl); globalThis.CROWN_LINES = cl; g.dispose(); }
+  }
 const hemi = HGv.hemi, HEMI0 = hemi.intensity, moon = HGv.sun, MOON0 = moon.intensity;
 
 // filmic tone mapping keeps bright floods from burning the ground to white
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2; controls.maxDistance = 110;
+controls.enableDamping = false; controls.screenSpacePanning = true; controls.rotateSpeed = .7; controls.zoomSpeed = 1.2;   // crisp: stops where you let go controls.maxPolarAngle = 1.45; controls.minDistance = 2; controls.maxDistance = 110;
 controls.target.copy(toWorld(new THREE.Vector3(10, 0, 22))); camera.position.copy(toWorld(new THREE.Vector3(30, 24, 52))); controls.update();
 const CENTER = controls.target.clone();
 globalThis.HLDBG = { controls, get layout(){ return layout; }, get devices(){ return devices; } };

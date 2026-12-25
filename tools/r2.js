@@ -474,7 +474,12 @@ function renderPlaceList() {           // the light picker by the logo: All ligh
   $('#pickDot').style.background = o ? dotOf(o) : ''; $('#pickDot').classList.toggle('all', !o);
 }
 let beforeEdit = null;                // the view you had before a light was opened, to go back to on close
+function centreOn(o) {                  // placing: put the light in the middle, keep the angle, closer in
+  const a = toWorld(o.anchor.clone()), off = camera.position.clone().sub(controls.target);
+  if (off.length() > 22) off.setLength(22); controls.target.copy(a); camera.position.copy(a).add(off); controls.update(); poke();
+}
 function focusUnit(o) {                // move to where you can see this light's effect while you change it
+  if (o && placing && !o.L.unplaced) return centreOn(o);
   if (!o || o.L.unplaced || placing) return;
   if (!beforeEdit) beforeEdit = { p:camera.position.toArray(), t:controls.target.toArray() };
   const V = (x,y,z) => new THREE.Vector3(x,y,z), a = o.anchor.clone(), gnd = levelHeight(a.x, a.z), eye = gnd + 1.6;
@@ -512,15 +517,16 @@ let savedView = null, planView = true;
 // ---- Place lights: lines only, nothing moving, turn and tilt freely to any angle ----
 function linesOnly(on) {                // hide surfaces and tree crowns; keep the outlines and the lights
   scene.traverse(o => { if (o.userData.garden || o.isInstancedMesh || o === crowns) o.visible = !on; });
+  if (globalThis.CROWN_LINES) CROWN_LINES.material.opacity = on ? .35 : .25;   // tree tops stay as outlines while placing
   if (on) { linesOnly.bg = scene.background; linesOnly.fog = scene.fog; scene.background = new THREE.Color(0x0b0e14); scene.fog = null; }   // dark, no haze: just the drawing
   else if (linesOnly.bg !== undefined) { scene.background = linesOnly.bg; scene.fog = linesOnly.fog; }
   if (globalThis.LINEART_LINES) { LINEART_LINES.material.opacity = on ? .75 : .5; }
 }
 function topView(on) {      // on: placing starts looking straight down, but you can turn and tilt to any angle
   if (on) { savedView = { p:camera.position.clone(), t:controls.target.clone() }; linesOnly(true); snapTop(); }
-  else { linesOnly(false); crownMat.opacity = .07; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2;
+  else { linesOnly(false); crownMat.opacity = CROWN_OP; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2;
     if (savedView) { camera.position.copy(savedView.p); controls.target.copy(savedView.t); } controls.update(); }
-  $('#viewBtn').hidden = !on; $('#viewBtn').textContent = 'Top view'; poke();
+  $('#viewBtn').hidden = !on; $('#viewBtn').textContent = 'Top view'; $('#navpad').hidden = !on; poke();
 }
 function snapTop() {                    // straight down over the light you're on (or the garden), still free to turn and tilt
   const o = selUnit(), c = toWorld(o && !o.L.unplaced ? o.anchor.clone() : new THREE.Vector3(9, 0, 22)); c.y = Math.min(c.y, 1);
@@ -530,6 +536,37 @@ function snapTop() {                    // straight down over the light you're o
 let setPlan = p => p ? snapTop() : null;
 $('#viewBtn').onclick = () => snapTop();
 let lastPoke = 0; const poke = () => { lastPoke = performance.now(); };
+// ---- moving the view: shared by the on-screen buttons and the keyboard ----
+function viewMove(kind, amt = 1) {
+  poke(); const off = camera.position.clone().sub(controls.target), dist = off.length();
+  if (kind === 'in' || kind === 'out') { off.multiplyScalar(kind === 'out' ? 1.25 : 1 / 1.25); if (off.length() > .8 && off.length() < 120) camera.position.copy(controls.target).add(off); }
+  else if (/^turn|^tilt/.test(kind)) { const sp = new THREE.Spherical().setFromVector3(off);
+    if (kind === 'turnL') sp.theta -= .2 * amt; if (kind === 'turnR') sp.theta += .2 * amt; if (kind === 'tiltUp') sp.phi -= .15 * amt; if (kind === 'tiltDown') sp.phi += .15 * amt;
+    sp.phi = Math.min(controls.maxPolarAngle, Math.max(.01, sp.phi)); off.setFromSpherical(sp); camera.position.copy(controls.target).add(off); }
+  else if (kind === 'top') return snapTop();
+  else if (kind === 'all') { const c = toWorld(new THREE.Vector3(9, 0, 22)); controls.target.copy(c); camera.position.set(c.x + 18, 40, c.z + 26); }
+  else { const f = new THREE.Vector3(); camera.getWorldDirection(f); f.y = 0; if (f.lengthSq() < 1e-6) f.set(-off.x, 0, -off.z); if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+    const r = new THREE.Vector3(-f.z, 0, f.x), step = Math.max(.3, dist * .12) * amt, mv = new THREE.Vector3();
+    if (kind === 'fwd') mv.addScaledVector(f, step); if (kind === 'back') mv.addScaledVector(f, -step); if (kind === 'right') mv.addScaledVector(r, step); if (kind === 'left') mv.addScaledVector(r, -step);
+    camera.position.add(mv); controls.target.add(mv); }
+  controls.update();
+}
+{ let rep = null;                         // hold a button to keep moving
+  const stop = () => { clearInterval(rep); rep = null; };
+  $('#navpad').addEventListener('pointerdown', e => { const b = e.target.closest('[data-nav]'); if (!b) return; e.preventDefault(); const k = b.dataset.nav; viewMove(k);
+    if (!['top','all'].includes(k)) { stop(); rep = setInterval(() => viewMove(k, .5), 90); } });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev => $('#navpad').addEventListener(ev, stop)); }
+// double-click (or double-tap) a spot: the view turns around that spot
+let lastTap = { t:0, x:0, y:0 };
+renderer.domElement.addEventListener('pointerup', e => { if (e.pointerType !== 'touch' || !placing) return; const now = performance.now();   // double-tap on phones
+  if (now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { centreAt(e); lastTap.t = 0; } else lastTap = { t:now, x:e.clientX, y:e.clientY }; });
+renderer.domElement.addEventListener('dblclick', e => centreAt(e));
+function centreAt(e) {
+  if (!placing) return; ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
+  const h = ray.intersectObjects(scene.children, true).find(x => (x.object.visible || x.object.userData.garden) && x.object !== crowns && !x.object.isLine && !x.object.isLineSegments && !x.object.isSprite);
+  const p = h ? h.point : (() => { const g = planAt(e, 0); return g ? toWorld(new THREE.Vector3(g.x, levelHeight(g.x, g.z), g.z)) : null; })();
+  if (!p) return; const d = p.clone().sub(controls.target); controls.target.add(d); camera.position.add(d); controls.update(); poke();
+}
 // Place lights with the keyboard: arrows move around, Shift+arrows turn and tilt, + / − zoom,
 // Option (Alt)+arrows move the selected light (Option+Shift+↑/↓ raise or lower it)
 addEventListener('keydown', e => {
@@ -537,6 +574,8 @@ addEventListener('keydown', e => {
   const k = e.key, arrows = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
   if (!arrows.includes(k) && !['+','=','-','_'].includes(k)) return;
   e.preventDefault(); poke();
+  if (!e.altKey) { const m = { ArrowUp:e.shiftKey ? 'tiltUp' : 'fwd', ArrowDown:e.shiftKey ? 'tiltDown' : 'back', ArrowLeft:e.shiftKey ? 'turnL' : 'left', ArrowRight:e.shiftKey ? 'turnR' : 'right', '+':'in', '=':'in', '-':'out', '_':'out' }[k];
+    return viewMove(m, .5); }
   const off = camera.position.clone().sub(controls.target), dist = off.length();
   if (k === '+' || k === '=' || k === '-' || k === '_') { off.multiplyScalar(k === '-' || k === '_' ? 1.12 : 1/1.12); if (off.length() > .8) camera.position.copy(controls.target).add(off); controls.update(); return; }
   if (e.altKey) { const o = selUnit(); if (!o) return toast('Pick a light first'); const s2 = nudgeStep;
