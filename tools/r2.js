@@ -457,7 +457,7 @@ function placeTools(o) {
 function hintText(o) {
   if (!placing) return '';
   if (!o) return 'Pick a light from the list, then tap the plan.';
-  if (!o.L.unplaced && !tool && o.k !== 'string' && o.k !== 'rope') return o.k === 'ceiling' ? 'Drag it to move it.' : 'Drag it to move it. Drag the orange ring to aim it.';
+  if (!o.L.unplaced && !tool && o.k !== 'string' && o.k !== 'rope') return (o.k === 'ceiling' ? 'Drag it to move it.' : 'Drag it to move it. Drag the orange ring to aim it.') + (matchMedia('(pointer:fine)').matches ? ' Keys: arrows move around · Shift+arrows turn · +/− zoom · Option+arrows move this light.' : '');
   if (tool === 'move') return 'Tap where this light is: the ground, or a wall, hut or tree to fix it there. Drag empty space to turn and tilt the view.';
   if (tool === 'aim') return 'Tap where it points — the ground, a wall or a tree.';
   if (tool === 'wrap') return 'Tap the pine it wraps around. Then set how high it goes with the slider.';
@@ -529,7 +529,31 @@ function snapTop() {                    // straight down over the light you're o
 }
 let setPlan = p => p ? snapTop() : null;
 $('#viewBtn').onclick = () => snapTop();
-let lastPoke = 0; const poke = () => { lastPoke = performance.now(); };   // while placing, draw only when something changes
+let lastPoke = 0; const poke = () => { lastPoke = performance.now(); };
+// Place lights with the keyboard: arrows move around, Shift+arrows turn and tilt, + / − zoom,
+// Option (Alt)+arrows move the selected light (Option+Shift+↑/↓ raise or lower it)
+addEventListener('keydown', e => {
+  if (!placing || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+  const k = e.key, arrows = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+  if (!arrows.includes(k) && !['+','=','-','_'].includes(k)) return;
+  e.preventDefault(); poke();
+  const off = camera.position.clone().sub(controls.target), dist = off.length();
+  if (k === '+' || k === '=' || k === '-' || k === '_') { off.multiplyScalar(k === '-' || k === '_' ? 1.12 : 1/1.12); if (off.length() > .8) camera.position.copy(controls.target).add(off); controls.update(); return; }
+  if (e.altKey) { const o = selUnit(); if (!o) return toast('Pick a light first'); const s2 = nudgeStep;
+    if (e.shiftKey) { if (k === 'ArrowUp' || k === 'ArrowDown') nudge(o, 0, 0, k === 'ArrowUp' ? s2 : -s2, 0); else nudge(o, 0, 0, 0, k === 'ArrowRight' ? 15 : -15); }
+    else nudge(o, k === 'ArrowUp' ? s2 : k === 'ArrowDown' ? -s2 : 0, k === 'ArrowRight' ? s2 : k === 'ArrowLeft' ? -s2 : 0, 0, 0);
+    renderSheet(); return; }
+  if (e.shiftKey) {                       // turn around / tilt
+    const sp = new THREE.Spherical().setFromVector3(off);
+    if (k === 'ArrowLeft') sp.theta -= .08; if (k === 'ArrowRight') sp.theta += .08;
+    if (k === 'ArrowUp') sp.phi -= .06; if (k === 'ArrowDown') sp.phi += .06;
+    sp.phi = Math.min(controls.maxPolarAngle, Math.max(.01, sp.phi)); off.setFromSpherical(sp); camera.position.copy(controls.target).add(off); controls.update(); return; }
+  const f = new THREE.Vector3(); camera.getWorldDirection(f); f.y = 0; if (f.lengthSq() < 1e-6) f.set(-off.x, 0, -off.z); if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+  const r = new THREE.Vector3(-f.z, 0, f.x), step = Math.max(.25, dist * .06), mv = new THREE.Vector3();
+  if (k === 'ArrowUp') mv.addScaledVector(f, step); if (k === 'ArrowDown') mv.addScaledVector(f, -step);
+  if (k === 'ArrowRight') mv.addScaledVector(r, step); if (k === 'ArrowLeft') mv.addScaledVector(r, -step);
+  camera.position.add(mv); controls.target.add(mv); controls.update();
+});   // while placing, draw only when something changes
 controls.addEventListener('change', () => { poke(); planView = false; });
 ['pointerdown','pointermove','pointerup','wheel','keydown','click','input','change'].forEach(ev => addEventListener(ev, () => { poke(); setTimeout(poke, 300); }, { passive:true }));
 $('#placeBtn').onclick = () => {
