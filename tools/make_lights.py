@@ -22,6 +22,9 @@ R('</head>', '<style>#top,#cap,#dots,#next,#tag,#foot,#form,#mhint,#menu{display
 R("addGeo(ACC.bark,new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0,.2,.4,.6,.8,1].map(at)),20,.22,7,false),BK,I);",
   "addGeo(ACC.bark,new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0,.2,.4,.6,.8,1].map(at)),20,.22,7,false),BK,I);if(dim===1)(globalThis.TRUNKS=globalThis.TRUNKS||[]).push({id,h,pts:[0,.1,.2,.3,.4,.5,.6,.7,.8,.9,1].map(at)});")
 # hand the scene over, and let the lights view take over the frame (direct night render, free camera)
+import json as _json
+_B = _json.load(open('/home/claude/garden/layout_v13.json'))['boundary']
+R("window.__garden={", "globalThis.HL_BOUNDARY=" + _json.dumps(_B) + ";window.__garden={")
 R("window.__garden={",
   "globalThis.HG={scene,cam,renderer,groundH,HX,HZ,TREEDATA,TREES,hemi,sun,UP,hutLamp,barLamp,BULBS,SPRITES,CANO,BARKO,CEN,setDusk:d=>{DUSK=d;applyLight(true)},stop:()=>{started=false;document.body.classList.remove('on')},SIMBA};window.__garden={")
 R("watchQuality(dt);stepLight(dt);",

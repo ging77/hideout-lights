@@ -511,14 +511,14 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add
 let savedView = null, planView = true;
 // ---- Place lights: lines only, nothing moving, turn and tilt freely to any angle ----
 function linesOnly(on) {                // hide surfaces and tree crowns; keep the outlines and the lights
-  scene.traverse(o => { if (o.userData.garden || o.isInstancedMesh) o.visible = !on; });
+  scene.traverse(o => { if (o.userData.garden || o.isInstancedMesh || o === crowns) o.visible = !on; });
   if (on) { linesOnly.bg = scene.background; linesOnly.fog = scene.fog; scene.background = new THREE.Color(0x0b0e14); scene.fog = null; }   // dark, no haze: just the drawing
   else if (linesOnly.bg !== undefined) { scene.background = linesOnly.bg; scene.fog = linesOnly.fog; }
   if (globalThis.LINEART_LINES) { LINEART_LINES.material.opacity = on ? .75 : .5; }
 }
 function topView(on) {      // on: placing starts looking straight down, but you can turn and tilt to any angle
   if (on) { savedView = { p:camera.position.clone(), t:controls.target.clone() }; linesOnly(true); snapTop(); }
-  else { linesOnly(false); crownMat.opacity = .16; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2;
+  else { linesOnly(false); crownMat.opacity = .07; crownMat.depthWrite = false; hemi.intensity = HEMI0; moon.intensity = MOON0; controls.enableRotate = true; controls.maxPolarAngle = 1.45; controls.minDistance = 2;
     if (savedView) { camera.position.copy(savedView.p); controls.target.copy(savedView.t); } controls.update(); }
   $('#viewBtn').hidden = !on; $('#viewBtn').textContent = 'Top view'; poke();
 }

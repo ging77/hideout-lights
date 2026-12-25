@@ -537,7 +537,7 @@ const HIDDEN = new Set(['want', 'verifyT', 'unmatchedLogged', 'pingWarned']);
 const forPage = d => Object.fromEntries(Object.entries(d).filter(([k]) => !HIDDEN.has(k)));
 
 // ---------- Updates from the page (a zip sent from a phone or any Mac; no Terminal needed) ----------
-const zlib = require('zlib');
+const zlib = require('zlib'); const gzCache = new Map();
 const KEEP = new Set(['layout.json', 'myscenes.json', 'music-settings.json', 'saved-looks.json']);   // your data: never replaced
 function unzip(buf) {                       // minimal zip reader: stored + deflated files
   let e = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (buf.readUInt32LE(i) === 0x06054b50) { e = i; break; }
@@ -805,7 +805,10 @@ const server = http.createServer(async (req, res) => {
   fs.readFile(file, (err, data) => {
     if (err) return json({ error: 'not found' }, 404);
     const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' }[path.extname(file)] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(data);   // phones always check for a newer page
+    if (/gzip/.test(req.headers['accept-encoding'] || '') && /html|javascript|css|json/.test(type)) {   // sent compressed: three.js 600 KB → ~150 KB
+        const k = file + ':' + data.length; let gz = gzCache.get(k); if (!gz) { gz = zlib.gzipSync(data, { level: 9 }); gzCache.set(k, gz); }
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' }); res.end(gz); }
+      else { res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(data); }   // phones always check for a newer page
   });
 });
 // Restart automatically when server.js or the page is updated (start.sh starts it again).
