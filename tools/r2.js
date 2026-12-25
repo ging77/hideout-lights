@@ -613,13 +613,13 @@ renderer.domElement.addEventListener('pointerdown', e => {
   ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
   const aims = [...units.values()].filter(u => u.aimPick && u.aimPick.visible).map(u => u.aimPick);
   const ah = ray.intersectObjects(aims, false)[0];
-  if (ah) { const o = units.get(ah.object.userData.aimOf); drag = { type:'aim', o, y:levelHeight(o.L.aim[0], o.L.aim[2]) }; controls.enabled = false; return; }
+  if (ah) { const o = units.get(ah.object.userData.aimOf); drag = { type:'aim', o, y:levelHeight(o.L.aim[0], o.L.aim[2]) }; controls.enabled = false; down = null; tool = null; return; }   // grabbing the ring only ever aims: never a tap that moves the light
   const hit = ray.intersectObjects(pickLights, false).find(h => { const u = units.get(ukey(h.object.userData.id, h.object.userData.head)); return u && !u.L.unplaced; });
   if (!hit) return;
   const o = units.get(ukey(hit.object.userData.id, hit.object.userData.head)), y = levelHeight(o.anchor.x, o.anchor.z), start = planAt(e, y);
   if (!start) return;
   if (!sel || sel.id !== o.id || sel.head !== o.head) { sel = { id:o.id, head:o.head }; tool = null; allOpen = false; mySheet = false; refreshSelection(); renderPlaceList(); }
-  drag = { type:'move', o, y, start, kit:kitUnits(o), dx:0, dz:0 }; controls.enabled = false;
+  drag = { type:'move', o, y, start, kit:kitUnits(o), dx:0, dz:0 }; controls.enabled = false; down = null; tool = null;
 });
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return; const p = planAt(e, drag.y); if (!p) return;
@@ -641,7 +641,7 @@ renderer.domElement.addEventListener('pointerup', endDrag); renderer.domElement.
 async function findLight(id) { const d = dev(id); if (!d) return; const was = (d.state || {}).onOff !== 0;
   for (let i = 0; i < 3; i++) { setLight(id, { on:false }); await new Promise(r => setTimeout(r, 450)); setLight(id, { on:true }); await new Promise(r => setTimeout(r, 450)); }
   if (!was) setLight(id, { on:false }); }
-renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, Date.now()]; });
+renderer.domElement.addEventListener('pointerdown', e => { down = drag ? null : [e.clientX, e.clientY, Date.now()]; });   // a press that grabbed a light or its ring is a drag, never a tap
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX-down[0], e.clientY-down[1]) > 8 || Date.now()-down[2] > 500) return;
   ndc.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc, camera);
