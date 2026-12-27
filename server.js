@@ -367,6 +367,7 @@ function remember(d, a) {
   if (a.kelvin) { st.colorTemInKelvin = a.kelvin; clr(); }
 }
 function apply(d, a, fromEffect = false) {
+  if (fromEffect && leftOut(d)) return;               // left out while an effect was running
   if (d.via === 'lan') {
     const fresh = Date.now() - (d.lastSeen || 0) < 20_000;
     const alreadyOn = fresh && d.state.onOff === 1 && !(d.want && d.want.on === 0);
@@ -390,7 +391,12 @@ function apply(d, a, fromEffect = false) {
   }
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const targets = ids => ids === 'all' || !ids ? [...devices.values()].filter(d => !presenceReady || isHere(d)) : ids.map(i => devices.get(i)).filter(Boolean);
+// The floods can be left out of everything that works on all the lights together (scenes, colour, brightness, music, All off).
+const GENERAL_FILE = path.join(__dirname, 'general.json');
+const general = { floods: true }; try { Object.assign(general, JSON.parse(fs.readFileSync(GENERAL_FILE, 'utf8'))); } catch {}
+const leftOut = d => !!d && !general.floods && d.sku === 'H7057';
+const onlyLeftOut = ids => Array.isArray(ids) && ids.length > 0 && ids.every(i => leftOut(devices.get(i)));   // working on the floods alone: the others keep their scene
+const targets = ids => ids === 'all' || !ids ? [...devices.values()].filter(d => (!presenceReady || isHere(d)) && !leftOut(d)) : ids.map(i => devices.get(i)).filter(Boolean);
 
 // ---------- scenes & effects ----------
 let effectTimer = null, currentScene = null;
@@ -441,7 +447,7 @@ function presetSwatches(p) {
 function applyPreset(p) {
   stopEffect(); currentScene = 'look:' + p.id;
   for (const l of p.lights) {
-    const d = devices.get(l.id); if (!d) continue;
+    const d = devices.get(l.id); if (!d || leftOut(d)) continue;
     if (!l.on) { apply(d, { on: false }); continue; }
     apply(d, { on: true, ...(l.kelvin ? { kelvin: l.kelvin } : l.color ? { color: l.color } : {}), brightness: l.brightness });
   }
@@ -493,7 +499,7 @@ function musicOn() {
 function musicOff(restore = true) {
   if (!music.enabled) return;
   music.enabled = false;
-  for (const d of devices.values()) d.musicMode = null;
+  for (const d of devices.values()) if (!leftOut(d)) d.musicMode = null;
   // a normal colour command takes a light out of music mode
   if (restore && musicSnapshot) applyPreset({ id: 'music-restore', lights: musicSnapshot.filter(l => devices.get(l.id) && musicModes(devices.get(l.id)).length) });
   if (restore) currentScene = null;
@@ -518,7 +524,7 @@ function shiftHue(c, deg) { const r = c.r/255, g = c.g/255, b = c.b/255, mx = Ma
   return { r: Math.round((a1+m)*255), g: Math.round((b1+m)*255), b: Math.round((c1+m)*255) }; }
 function runMyScene(sc) {
   const ds = [];
-  for (const [id, L] of Object.entries(sc.lights || {})) { const d = devices.get(id); if (!d) continue; ds.push([d, L]);
+  for (const [id, L] of Object.entries(sc.lights || {})) { const d = devices.get(id); if (!d || leftOut(d)) continue; ds.push([d, L]);
     if (L.on === false) { apply(d, { on: false }); continue; }
     apply(d, Object.assign({ on: true, brightness: L.brightness || 70 }, L.kelvin ? { kelvin: L.kelvin } : { color: L.color || { r: 255, g: 200, b: 150 } }));
     if (L.segments) sendSegments(d, L.segments); }
@@ -715,7 +721,11 @@ const server = http.createServer(async (req, res) => {
       arp: [...lastArp].map(([mac, ip]) => ({ mac, ip })).sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true })),
     });
   }
-  if (url.pathname === '/api/state') return json({ version: VERSION, music: musicInfo(), looks: presets.map(p => ({ id: p.id, name: p.name, swatches: presetSwatches(p), count: p.lights.length })), devices: [...devices.values()].map(d => ({ ...forPage(d), status: statusOf(d), shown: shownColor(d) })), missing: missingLights(), scenes: [...Object.entries(SCENES).map(([id, s]) => ({ id, label: s.label })), ...MYSCENES.map(m => ({ id: 'my:' + m.id, label: m.name, mine: true }))], scene: currentScene });
+  if (url.pathname === '/api/state') return json({ version: VERSION, general, music: musicInfo(), looks: presets.map(p => ({ id: p.id, name: p.name, swatches: presetSwatches(p), count: p.lights.length })), devices: [...devices.values()].map(d => ({ ...forPage(d), status: statusOf(d), shown: shownColor(d) })), missing: missingLights(), scenes: [...Object.entries(SCENES).map(([id, s]) => ({ id, label: s.label })), ...MYSCENES.map(m => ({ id: 'my:' + m.id, label: m.name, mine: true }))], scene: currentScene });
+  if (url.pathname === '/api/general' && req.method === 'POST') {
+    const b = await body(); if (typeof b.floods === 'boolean') general.floods = b.floods;
+    fs.writeFile(GENERAL_FILE, JSON.stringify(general), () => {}); return json({ ok: true, general });
+  }
   if (url.pathname === '/api/music' && req.method === 'POST') {
     const b = await body();
     if (typeof b.style === 'string') music.style = b.style.slice(0, 30);
@@ -737,7 +747,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/looks/save' && req.method === 'POST') {
     const { name } = await body();
     const clean = String(name || '').trim().slice(0, 40); if (!clean) return json({ error: 'name' }, 400);
-    const lights = snapshot(); if (!lights.length) return json({ error: 'no lights' }, 400);
+    const lights = snapshot().filter(l => !leftOut(devices.get(l.id))); if (!lights.length) return json({ error: 'no lights' }, 400);
     const existing = presets.find(p => p.name.toLowerCase() === clean.toLowerCase());
     if (existing) { existing.lights = lights; existing.savedAt = Date.now(); }
     else presets.push({ id: Date.now().toString(36), name: clean, lights, savedAt: Date.now() });
@@ -754,7 +764,7 @@ const server = http.createServer(async (req, res) => {
     const { ids, ...a } = await body();
     const onlyBri = Object.keys(a).length && Object.keys(a).every(k => k === 'brightness');   // the overall brightness slider: scenes keep running, lights that are off stay off
     if (onlyBri && (!ids || ids === 'all')) { targets('all').filter(d => d.state.onOff !== 0).forEach(d => apply(d, a)); return json({ ok: true }); }
-    if (!ids || ids === 'all' || a.color || a.kelvin) { stopEffect(); currentScene = null; }
+    if ((!ids || ids === 'all' || a.color || a.kelvin) && !onlyLeftOut(ids)) { stopEffect(); currentScene = null; }
     if ((a.color || a.kelvin) && music.enabled && (!ids || ids === 'all')) musicOff(false);
     if (a.color || a.kelvin) targets(ids).forEach(d => { d.musicMode = null; });
     targets(ids).forEach(d => apply(d, a)); return json({ ok: true });
@@ -785,7 +795,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/govee-scene' && req.method === 'POST') {
     const { id, name, value, kind = 'scenes', sensitivity = 100, autoColor = 1, rgb, part = 'both' } = await body(); const d = devices.get(id); if (!d || !API_KEY) return json({ error: 'not available' }, 400);
-    musicOff(false); stopEffect(); currentScene = null;
+    if (!leftOut(d)) { musicOff(false); stopEffect(); currentScene = null; }
     if (kind === 'music') { const v = { musicMode: value, sensitivity, autoColor }; if (!autoColor && rgb) v.rgb = (rgb.r << 16) | (rgb.g << 8) | rgb.b;
       cloudControl(d, 'devices.capabilities.music_setting', 'musicMode', v); d.musicMode = name; Object.assign(d.state || (d.state = {}), { music: { sensitivity, autoColor, rgb } }); }
     else cloudControl(d, 'devices.capabilities.dynamic_scene', kind === 'diy' ? 'diyScene' : kind === 'snapshots' ? 'snapshot' : 'lightScene', value);
