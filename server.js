@@ -391,11 +391,11 @@ function apply(d, a, fromEffect = false) {
   }
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-// The floods can be left out of everything that works on all the lights together (scenes, colour, brightness, music, All off).
+// Every light has a switch: change with the others, or be left out of everything that works on all the lights together (scenes, colour, brightness, music, All off).
 const GENERAL_FILE = path.join(__dirname, 'general.json');
-const general = { floods: true }; try { Object.assign(general, JSON.parse(fs.readFileSync(GENERAL_FILE, 'utf8'))); } catch {}
-const leftOut = d => !!d && !general.floods && d.sku === 'H7057';
-const onlyLeftOut = ids => Array.isArray(ids) && ids.length > 0 && ids.every(i => leftOut(devices.get(i)));   // working on the floods alone: the others keep their scene
+const general = { out: null }; try { Object.assign(general, JSON.parse(fs.readFileSync(GENERAL_FILE, 'utf8'))); } catch {}
+const leftOut = d => !!d && (Array.isArray(general.out) ? general.out.includes(d.id) : general.floods === false && d.sku === 'H7057');   // before the switches there was one choice for all the floods
+const onlyLeftOut = ids => Array.isArray(ids) && ids.length > 0 && ids.every(i => leftOut(devices.get(i)));   // working on left-out lights alone: the others keep their scene
 const targets = ids => ids === 'all' || !ids ? [...devices.values()].filter(d => (!presenceReady || isHere(d)) && !leftOut(d)) : ids.map(i => devices.get(i)).filter(Boolean);
 
 // ---------- scenes & effects ----------
@@ -721,10 +721,14 @@ const server = http.createServer(async (req, res) => {
       arp: [...lastArp].map(([mac, ip]) => ({ mac, ip })).sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true })),
     });
   }
-  if (url.pathname === '/api/state') return json({ version: VERSION, general, music: musicInfo(), looks: presets.map(p => ({ id: p.id, name: p.name, swatches: presetSwatches(p), count: p.lights.length })), devices: [...devices.values()].map(d => ({ ...forPage(d), status: statusOf(d), shown: shownColor(d) })), missing: missingLights(), scenes: [...Object.entries(SCENES).map(([id, s]) => ({ id, label: s.label })), ...MYSCENES.map(m => ({ id: 'my:' + m.id, label: m.name, mine: true }))], scene: currentScene });
+  if (url.pathname === '/api/state') return json({ version: VERSION, music: musicInfo(), looks: presets.map(p => ({ id: p.id, name: p.name, swatches: presetSwatches(p), count: p.lights.length })), devices: [...devices.values()].map(d => ({ ...forPage(d), status: statusOf(d), shown: shownColor(d), together: !leftOut(d) })), missing: missingLights(), scenes: [...Object.entries(SCENES).map(([id, s]) => ({ id, label: s.label })), ...MYSCENES.map(m => ({ id: 'my:' + m.id, label: m.name, mine: true }))], scene: currentScene });
   if (url.pathname === '/api/general' && req.method === 'POST') {
-    const b = await body(); if (typeof b.floods === 'boolean') general.floods = b.floods;
-    fs.writeFile(GENERAL_FILE, JSON.stringify(general), () => {}); return json({ ok: true, general });
+    const { id, together } = await body(); if (!devices.has(id) || typeof together !== 'boolean') return json({ error: 'bad' }, 400);
+    const out = new Set(Array.isArray(general.out) ? general.out : [...devices.values()].filter(leftOut).map(d => d.id));
+    if (together) out.delete(id); else out.add(id);
+    general.out = [...out]; delete general.floods;
+    try { fs.writeFileSync(GENERAL_FILE, JSON.stringify(general)); } catch (e) { return json({ error: e.message }, 500); }
+    return json({ ok: true, out: general.out });
   }
   if (url.pathname === '/api/music' && req.method === 'POST') {
     const b = await body();
