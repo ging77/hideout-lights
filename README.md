@@ -45,8 +45,8 @@ System Settings → Battery/Energy: stop the Mac sleeping while it's plugged in.
 
 ## The page
 `public/index.html` is the **Hideout toolbox**, the same page as the online one: `app.js`, `garden.json` and `map-data.js` are the toolbox's own files.
-`local-data.js` keeps its map on this Mac (`toolbox.json`) and `local.js` adds the real lights (on/off, brightness, colour, Find it, scenes in the ⋯ menu).
-`seed.json` is the map that comes with an update; whichever is newer, it or `toolbox.json`, is used. The full light controls (effects, music, saved looks) are at `/lights.html`.
+`local-data.js` keeps its map on this Mac (`toolbox.json`) and `local.js` adds the real lights (each light: Position, Colour, Effects, Music; all lights, scenes and music in the ⋯ menu).
+`seed.json` is the map that comes with an update; whichever is newer, it or `toolbox.json`, is used. `/lights.html` is the earlier page, kept for remote access, update from a file and restart.
 
 ## 3D view
 The page is the real Hideout garden model (the same objects, textures and pines as the www.hideout.mt 3D walk, built from your plan editor layout), shown at night. Only your Govee lights (and the street lamps outside) light it. Each light glows in the model in its real colour and brightness.
