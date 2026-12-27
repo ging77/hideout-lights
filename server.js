@@ -153,6 +153,7 @@ async function cloud(pathname, body) {
 //   ONLY="Hideout ceiling,Hideout flood 1" node server.js
 // Leave empty to show every light on the Govee account.
 const ONLY = (process.env.ONLY || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+const COVERED = new Set(['powerSwitch', 'brightness', 'colorRgb', 'colorTemperatureK', 'segmentedColorRgb', 'segmentedBrightness', 'lightScene', 'diyScene', 'snapshot', 'musicMode', 'online']);
 function parseCaps(caps = []) {
   const out = {};
   const seg = caps.find(c => c.instance === 'segmentedColorRgb');
@@ -167,6 +168,7 @@ function parseCaps(caps = []) {
   out.music = (mf?.options || []).map(o => ({ name: o.name, value: o.value }));
   out.toggles = caps.filter(c => c.type === 'devices.capabilities.toggle').map(c => c.instance);
   out.hasScenes = out.hasLightScenes || out.hasDiy || out.snapshots.length > 0 || out.music.length > 0;
+  out.extra = caps.filter(c => !COVERED.has(c.instance)).map(c => ({ type: c.type, instance: c.instance, parameters: c.parameters || {} }));   // everything else this model can do
   out.cloud = true;
   return out;
 }
@@ -791,6 +793,26 @@ const server = http.createServer(async (req, res) => {
     if (part !== 'main') { Object.assign(st, { goveeScene: name, goveeKind: kind, goveeValue: value }); delete st.segments; }
     if (part === 'main' || (part === 'both' && d.sku === 'H60A1')) st.mainFx = { name, kind, value }; else if (part === 'ring') delete st.mainFx;
     return json({ ok: true });
+  }
+  // a light's own special settings, exactly as Govee lists them for that model
+  if (url.pathname === '/api/light-settings' && req.method === 'GET') {
+    const d = devices.get(url.searchParams.get('id')); if (!d) return json({ error: 'unknown light' }, 404);
+    if (!API_KEY) return json({ extra: [], values: {}, all: [], error: 'no API key' });
+    const values = {}; let error = null;
+    try { const r = await cloud('/device/state', { requestId: `v-${Date.now()}`, payload: { sku: d.sku, device: d.id } });
+      for (const c of (r.payload && r.payload.capabilities) || []) if (c.state && c.state.value !== '' && c.state.value != null) values[c.instance] = c.state.value; } catch (e) { error = e.message; }
+    return json({ sku: d.sku, name: d.name, extra: d.extra || [], values: { ...values, ...((d.state || {}).extra || {}) }, all: (capsById.get(d.id) || []).map(c => ({ type: c.type, instance: c.instance, parameters: c.parameters })), error });
+  }
+  if (url.pathname === '/api/light-setting' && req.method === 'POST') {
+    const { id, instance, value } = await body(); const d = devices.get(id), c = d && (d.extra || []).find(x => x.instance === instance);
+    if (!c || !API_KEY || value === undefined) return json({ error: 'not available' }, 400);
+    cloudControl(d, c.type, c.instance, value); const st = d.state || (d.state = {}); st.extra = Object.assign(st.extra || {}, { [instance]: value });
+    if (c.type.endsWith('.toggle')) st.toggles = Object.assign(st.toggles || {}, { [instance]: value });
+    return json({ ok: true });
+  }
+  if (url.pathname === '/api/light-refresh' && req.method === 'POST') {      // new DIY effects and snapshots made in the Govee app
+    const { id } = await body(); for (const k of [...sceneCache.keys()]) if (k.startsWith(id)) sceneCache.delete(k);
+    await loadCloudDevices(); return json({ ok: true });
   }
   if (url.pathname === '/api/toggle' && req.method === 'POST') {
     const { id, instance, value } = await body(); const d = devices.get(id); if (!d || !API_KEY) return json({ error: 'not available' }, 400);

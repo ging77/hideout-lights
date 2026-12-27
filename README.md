@@ -45,7 +45,7 @@ System Settings → Battery/Energy: stop the Mac sleeping while it's plugged in.
 
 ## The page
 `public/index.html` is the **Hideout toolbox**, the same page as the online one: `app.js`, `garden.json` and `map-data.js` are the toolbox's own files.
-`local-data.js` keeps its map on this Mac (`toolbox.json`) and `local.js` adds the real lights (each light: Position, Colour, Effects, Music; all lights, scenes and music in the ⋯ menu).
+`local-data.js` keeps its map on this Mac (`toolbox.json`) and `local.js` adds the real lights (each light: Position, Colour, Effects, Music, and the settings Govee lists only for that model; all lights, scenes and music in the ⋯ menu).
 `seed.json` is the map that comes with an update; whichever is newer, it or `toolbox.json`, is used. `/lights.html` is the earlier page, kept for remote access, update from a file and restart.
 
 ## 3D view
