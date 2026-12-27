@@ -25,6 +25,8 @@ const NAMES = {
 };
 const LAYOUT_FILE = path.join(__dirname, 'layout.json');        // where each light sits in the 3D view
 const MYSCENES_FILE = path.join(__dirname, 'myscenes.json');    // your own scenes, saved from the page
+const TOOLBOX_FILE = path.join(__dirname, 'toolbox.json');     // the toolbox page's map and light positions
+let TOOLBOX = {}; try { TOOLBOX = JSON.parse(fs.readFileSync(TOOLBOX_FILE, 'utf8')); } catch {}
 let MYSCENES = []; try { MYSCENES = JSON.parse(fs.readFileSync(MYSCENES_FILE, 'utf8')); } catch {}
 
 // ---------- device registry ----------
@@ -538,7 +540,7 @@ const forPage = d => Object.fromEntries(Object.entries(d).filter(([k]) => !HIDDE
 
 // ---------- Updates from the page (a zip sent from a phone or any Mac; no Terminal needed) ----------
 const zlib = require('zlib'); const gzCache = new Map();
-const KEEP = new Set(['layout.json', 'myscenes.json', 'music-settings.json', 'saved-looks.json']);   // your data: never replaced
+const KEEP = new Set(['layout.json', 'toolbox.json', 'layout-before-toolbox.json', 'myscenes.json', 'music-settings.json', 'saved-looks.json']);   // your data: never replaced
 function unzip(buf) {                       // minimal zip reader: stored + deflated files
   let e = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (buf.readUInt32LE(i) === 0x06054b50) { e = i; break; }
   if (e < 0) throw new Error('not a zip file');
@@ -758,6 +760,20 @@ const server = http.createServer(async (req, res) => {
   // ----- 3D page: layout, your scenes, Govee scenes, music per light, painted parts, part switches -----
   if (url.pathname === '/api/layout' && req.method === 'GET') { fs.readFile(LAYOUT_FILE, 'utf8', (e, t) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(e ? '{}' : t); }); return; }
   if (url.pathname === '/api/layout' && req.method === 'POST') { const lay = await body(); fs.writeFile(LAYOUT_FILE, JSON.stringify(lay, null, 1), () => {}); return json({ ok: true }); }
+  // ----- the toolbox page: the map (objects) and where the lights are, saved on this Mac -----
+  if (url.pathname === '/api/toolbox' && req.method === 'GET') return json(TOOLBOX);
+  if (url.pathname === '/api/toolbox' && req.method === 'POST') {
+    const { path: p, data } = await body(); if (!['layouts/current', 'kit/current', 'versions/before-last-session'].includes(p) || !data || typeof data !== 'object') return json({ error: 'bad' }, 400);
+    TOOLBOX[p] = data; const tmp = TOOLBOX_FILE + '.tmp';
+    try { fs.writeFileSync(tmp, JSON.stringify(TOOLBOX)); fs.renameSync(tmp, TOOLBOX_FILE); } catch (e) { return json({ error: e.message }, 500); }
+    return json({ ok: true });
+  }
+  if (url.pathname === '/api/layout-from-map' && req.method === 'POST') {   // the light controls page follows the map
+    const pos = await body(); let lay = {}; try { lay = JSON.parse(fs.readFileSync(LAYOUT_FILE, 'utf8')); } catch {}
+    const keep = path.join(__dirname, 'layout-before-toolbox.json'); if (Object.keys(lay).length && !fs.existsSync(keep)) fs.writeFileSync(keep, JSON.stringify(lay, null, 1));
+    for (const [id, at] of Object.entries(pos)) if (devices.has(id) && at && typeof at === 'object') lay[id] = at;
+    fs.writeFileSync(LAYOUT_FILE, JSON.stringify(lay, null, 1)); return json({ ok: true });
+  }
   if (url.pathname === '/api/my-scenes' && req.method === 'GET') return json(MYSCENES);
   if (url.pathname === '/api/my-scenes' && req.method === 'POST') { const list = await body(); if (Array.isArray(list)) { MYSCENES = list; fs.writeFile(MYSCENES_FILE, JSON.stringify(list, null, 1), () => {}); } return json({ ok: true }); }
   if (url.pathname === '/api/govee-scenes') {

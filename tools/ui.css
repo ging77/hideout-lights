@@ -138,7 +138,8 @@
   .bribar #briName { max-width:34vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bribar input { flex:1; margin:0; height:26px; accent-color:var(--acc); }
   .bribar b { color:var(--text); font-weight:600; min-width:34px; text-align:right; }
-  @media (min-width:760px) { .bribar { left:auto; right:390px; width:360px; top:12px; } }
+  @media (min-width:760px) { .bribar { right:auto; width:min(360px, calc(100vw - 396px)); top:calc(env(safe-area-inset-top) + 54px); } }
+  @media (min-width:1120px) { .bribar { left:auto; right:390px; width:360px; top:12px; } }
   /* placing console */
   .sheet .pad { display:grid; grid-template-columns:repeat(3, 52px); gap:6px; justify-content:center; margin:10px 0 2px; }
   .sheet .pad button { height:40px !important; width:52px !important; border-radius:10px !important; background:rgba(255,255,255,.07) !important; border:1px solid var(--line) !important; color:var(--text) !important; font:600 17px -apple-system, system-ui, sans-serif; padding:0 !important; min-height:0; }
